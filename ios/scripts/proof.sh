@@ -1,13 +1,20 @@
 #!/bin/bash
-# Two fresh simulators. Each opens its own node. The recovery phrase is never printed.
+# Two simulators. Simulator 1 creates a node and posts a photo. Simulator 2
+# restores from the recovery phrase. The phrase is never printed.
 
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 BUILD="$ROOT/ios/build"
 LIB="$BUILD/liblastdb_ffi-sim.a"
+RELAY_BIN="$BUILD/lastdb/target/debug/reference_relay"
+SCHEME="$ROOT/ios/LastSocial.xcodeproj/xcshareddata/xcschemes/LastSocial.xcscheme"
 if [[ ! -s "$LIB" ]]; then
   echo "build the XCFramework before the proof"
+  exit 1
+fi
+if [[ ! -x "$RELAY_BIN" ]]; then
+  echo "build the loopback relay before the proof"
   exit 1
 fi
 
@@ -15,8 +22,8 @@ if grep -nE 'pairingImport\(' "$ROOT/ios/LastSocial/"*.swift; then
   echo "the app calls pairing import"
   exit 1
 fi
-if grep -n 'Data(contentsOf:' "$ROOT/ios/LastSocial/"*.swift; then
-  echo "the app reads a file that may be the seed"
+if grep -n 'identity.key' "$ROOT/ios/LastSocial/"*.swift | grep -q 'contentsOf'; then
+  echo "the app reads the identity file"
   exit 1
 fi
 
@@ -48,24 +55,134 @@ echo "device $DEVICE"
 
 UDID1=""
 UDID2=""
+RELAY_PID=""
+PHRASE_PID=""
 cleanup() {
+  local status=$?
+  if [[ -n "$RELAY_PID" ]]; then
+    kill "$RELAY_PID" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$PHRASE_PID" ]]; then
+    kill "$PHRASE_PID" >/dev/null 2>&1 || true
+  fi
   if [[ -n "$UDID1" ]]; then
-    xcrun simctl delete "$UDID1" || true
+    xcrun simctl delete "$UDID1" >/dev/null 2>&1 || true
   fi
   if [[ -n "$UDID2" ]]; then
-    xcrun simctl delete "$UDID2" || true
+    xcrun simctl delete "$UDID2" >/dev/null 2>&1 || true
   fi
+  python3 - "$SCHEME" "" "" "" << 'PY' || true
+import pathlib, re, sys
+path, relay, port, ids = sys.argv[1:]
+file = pathlib.Path(path)
+text = file.read_text(encoding="utf-8")
+for key, value in (
+    ("LAST_SOCIAL_RELAY_URL", relay),
+    ("LAST_SOCIAL_PHRASE_PORT", port),
+    ("LAST_SOCIAL_DATABASE_IDS", ids),
+):
+    text, count = re.subn(
+        rf'(key = "{key}"\s+value = ")[^"]*(")',
+        rf"\1{value}\2",
+        text,
+    )
+    if count < 1:
+        raise SystemExit(0)
+file.write_text(text, encoding="utf-8")
+PY
+  if [[ -f "$BUILD/phrase-handoff" ]]; then
+    python3 - "$BUILD/phrase-handoff" << 'PY' || true
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+if path.exists():
+    size = path.stat().st_size
+    path.write_bytes(b"\0" * size)
+    path.unlink()
+PY
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 
-UDID1=$(xcrun simctl create "Last Social 1" "$DEVICE" "$RUNTIME")
-UDID2=$(xcrun simctl create "Last Social 2" "$DEVICE" "$RUNTIME")
-echo "simulator 1 $UDID1"
-echo "simulator 2 $UDID2"
+mkdir -p "$BUILD/relay-data"
+rm -f "$BUILD/relay.addr" "$BUILD/relay.err"
+python3 - "$RELAY_BIN" "$BUILD/relay-data" "$BUILD/relay.err" "$BUILD/relay.addr" << 'PY'
+import os
+import subprocess
+import pathlib
+import sys
 
-run_one() {
+binary, data, err, addr_path = sys.argv[1:]
+relay = subprocess.Popen(
+    [binary, "--listen", "127.0.0.1:0", "--data-dir", data],
+    stdout=subprocess.PIPE,
+    stderr=open(err, "w"),
+)
+line = relay.stdout.readline() if relay.stdout is not None else b""
+if not line:
+    raise SystemExit("the relay did not bind")
+pathlib.Path(addr_path).write_text(line.decode() + f"{relay.pid}\n", encoding="utf-8")
+if os.fork() == 0:
+    os.setsid()
+    relay.wait()
+    os._exit(0)
+os._exit(0)
+PY
+RELAY_ADDR=$(head -n 1 "$BUILD/relay.addr")
+RELAY_PID=$(sed -n '2p' "$BUILD/relay.addr")
+if [[ -z "${RELAY_ADDR:-}" || -z "${RELAY_PID:-}" ]]; then
+  echo "the relay did not bind"
+  exit 1
+fi
+RELAY_URL="http://${RELAY_ADDR}"
+echo "relay $RELAY_URL"
+
+set_scheme() {
+  python3 - "$SCHEME" "$1" "$2" "$3" << 'PY'
+import pathlib, re, sys
+path, relay, port, ids = sys.argv[1:]
+for value in (relay, port, ids):
+    if any(ch in value for ch in '"<&'):
+        raise SystemExit("a scheme value has a character the scheme cannot store")
+file = pathlib.Path(path)
+text = file.read_text(encoding="utf-8")
+for key, value in (
+    ("LAST_SOCIAL_RELAY_URL", relay),
+    ("LAST_SOCIAL_PHRASE_PORT", port),
+    ("LAST_SOCIAL_DATABASE_IDS", ids),
+):
+    text, count = re.subn(
+        rf'(key = "{key}"\s+value = ")[^"]*(")',
+        rf"\1{value}\2",
+        text,
+    )
+    if count < 1:
+        raise SystemExit(f"the scheme is missing {key}")
+file.write_text(text, encoding="utf-8")
+PY
+}
+
+copy_tree_file() {
+  local udid=$1
+  local name=$2
+  local dest=$3
+  local root="$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Containers/Data/Application"
+  local file=""
+  if [[ -d "$root" ]]; then
+    file=$(find "$root" -name "$name" -path "*/LastSocial/$name" -print -quit)
+  fi
+  if [[ -z "$file" ]]; then
+    echo "simulator did not write $name"
+    exit 1
+  fi
+  cp "$file" "$dest"
+  chmod 600 "$dest"
+}
+
+run_test() {
   local label=$1
   local udid=$2
+  local test=$3
   local log="$BUILD/xcodebuild-$label.log"
   rm -rf "$BUILD/result-$label.xcresult"
   xcodebuild test \
@@ -76,84 +193,185 @@ run_one() {
     -resultBundlePath "$BUILD/result-$label.xcresult" \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
-    -only-testing:LastSocialTests/ProofTests/testFreshPhone \
+    -only-testing:"LastSocialTests/ProofTests/$test" \
     2>&1 | tee "$log"
   if grep -q 'recovery phrase (save this' "$log"; then
-    echo "the core printed a recovery phrase; that line is not copied"
+    echo "the core printed a recovery phrase"
     exit 1
   fi
-  # The simulator is shut down again when xcodebuild returns. The container
-  # files are still on disk; simctl will not look them up in that state.
-  local root="$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Containers/Data/Application"
-  local file=""
-  if [[ -d "$root" ]]; then
-    file=$(find "$root" -name proof-result.json -path '*/LastSocial/proof-result.json' -print -quit)
-  fi
-  if [[ -z "$file" ]]; then
-    echo "simulator $label did not write a proof result"
-    exit 1
-  fi
-  cp "$file" "$BUILD/proof-$label.json"
-  chmod 600 "$BUILD/proof-$label.json"
 }
 
-run_one 1 "$UDID1"
-xcrun simctl shutdown "$UDID1" || true
-run_one 2 "$UDID2"
+UDID1=$(xcrun simctl create "Last Social 1" "$DEVICE" "$RUNTIME")
+UDID2=$(xcrun simctl create "Last Social 2" "$DEVICE" "$RUNTIME")
+echo "simulator 1 $UDID1"
+echo "simulator 2 $UDID2"
 
-python3 - "$BUILD/proof-1.json" "$BUILD/proof-2.json" << 'PY'
+set_scheme "$RELAY_URL" "" ""
+run_test 1 "$UDID1" testSetupPhone
+copy_tree_file "$UDID1" proof-result.json "$BUILD/proof-1.json"
+copy_tree_file "$UDID1" phrase-handoff "$BUILD/phrase-handoff"
+DATABASE_IDS=$(python3 - "$BUILD/proof-1.json" << 'PY'
+import json, pathlib, sys
+row = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+family = row.get("family_id") or ""
+friends = row.get("friends_id") or ""
+if not family or not friends:
+    raise SystemExit("simulator 1 did not record database ids")
+print(f"{family},{friends}")
+PY
+)
+echo "databases recorded"
+
+rm -f "$BUILD/phrase.port"
+python3 - "$BUILD/phrase-handoff" "$BUILD/phrase.port" << 'PY'
+import os
+import pathlib
+import socket
+import sys
+
+phrase = pathlib.Path(sys.argv[1]).read_bytes()
+server = socket.socket()
+server.bind(("127.0.0.1", 0))
+server.listen(1)
+port = server.getsockname()[1]
+child = os.fork()
+if child == 0:
+    os.setsid()
+    conn, _ = server.accept()
+    conn.recv(4096)
+    head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(phrase)}\r\nConnection: close\r\n\r\n".encode()
+    conn.sendall(head + phrase)
+    conn.close()
+    os._exit(0)
+pathlib.Path(sys.argv[2]).write_text(f"{port}\n{child}\n", encoding="utf-8")
+os._exit(0)
+PY
+PHRASE_PORT=$(head -n 1 "$BUILD/phrase.port")
+PHRASE_PID=$(sed -n '2p' "$BUILD/phrase.port")
+if [[ -z "${PHRASE_PORT:-}" || -z "${PHRASE_PID:-}" ]]; then
+  echo "the phrase handoff did not bind"
+  exit 1
+fi
+
+xcrun simctl shutdown "$UDID1" >/dev/null 2>&1 || true
+set_scheme "$RELAY_URL" "$PHRASE_PORT" "$DATABASE_IDS"
+find "$BUILD/DerivedData" -name '*.xctestrun' -delete
+xcrun simctl boot "$UDID2" >/dev/null 2>&1 || true
+xcrun simctl bootstatus "$UDID2" -b >/dev/null
+APP=$(find "$BUILD/DerivedData/Build/Products" -path '*Debug-iphonesimulator/LastSocial.app' -type d -print -quit)
+if [[ -z "$APP" ]]; then
+  echo "the simulator app was not built"
+  exit 1
+fi
+xcrun simctl install "$UDID2" "$APP"
+DATA=$(xcrun simctl get_app_container "$UDID2" com.edgevector.lastsocial data)
+mkdir -p "$DATA/Library/Application Support/LastSocial"
+cp "$BUILD/phrase-handoff" "$DATA/Library/Application Support/LastSocial/phrase-handoff"
+chmod 600 "$DATA/Library/Application Support/LastSocial/phrase-handoff"
+printf '%s' "$RELAY_URL" >"$DATA/Library/Application Support/LastSocial/relay-url"
+chmod 600 "$DATA/Library/Application Support/LastSocial/relay-url"
+python3 - "$BUILD/proof-1.json" "$DATA/Library/Application Support/LastSocial/database-ids.json" << 'PY'
+import json, pathlib, sys
+row = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+path = pathlib.Path(sys.argv[2])
+path.write_text(json.dumps({"family": row["family_id"], "friends": row["friends_id"]}), encoding="utf-8")
+path.chmod(0o600)
+PY
+xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_RELAY_URL "$RELAY_URL" || true
+xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_PHRASE_PORT "$PHRASE_PORT" || true
+xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_DATABASE_IDS "$DATABASE_IDS" || true
+run_test 2 "$UDID2" testRestoredPhone
+copy_tree_file "$UDID2" proof-result.json "$BUILD/proof-2.json"
+
+python3 - "$BUILD/proof-1.json" "$BUILD/proof-2.json" "$BUILD/phrase-handoff" "$BUILD/xcodebuild-1.log" "$BUILD/xcodebuild-2.log" "$BUILD/relay.err" "$SCHEME" << 'PY'
 import json
 import pathlib
 import re
 import sys
 
+proof_1, proof_2, phrase_path, log_1, log_2, relay_err, scheme = sys.argv[1:]
+phrase = pathlib.Path(phrase_path).read_text(encoding="utf-8").strip()
+words = phrase.split()
+if not (len(words) == 24 and all(word.isascii() and word.isalpha() for word in words)):
+    raise SystemExit("the handoff was not a 24-word phrase")
+
+def leaked(path):
+    file = pathlib.Path(path)
+    if not file.exists():
+        return False
+    return phrase in file.read_text(encoding="utf-8", errors="replace")
+
+for path in (proof_1, proof_2, log_1, log_2, relay_err, scheme):
+    if leaked(path):
+        raise SystemExit("the recovery phrase was written to a log or a result file")
+
 hex64 = re.compile(r"[0-9a-f]{64}\Z")
+
+def load(path):
+    file = pathlib.Path(path)
+    if file.stat().st_size > 65536:
+        raise SystemExit(f"{path} is unexpectedly large")
+    text = file.read_text(encoding="utf-8")
+    if "save this" in text:
+        raise SystemExit(f"{path} contains a recovery-phrase banner")
+    return json.loads(text)
+
+def record(text, label):
+    try:
+        value = json.loads(text)
+    except ValueError as error:
+        raise SystemExit(f"{label} is not JSON") from error
+    if not isinstance(value, dict):
+        raise SystemExit(f"{label} is not a record")
+    return value
+
+left = load(proof_1)
+right = load(proof_2)
 
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
 
-rows = []
-for path in sys.argv[1:]:
-    file = pathlib.Path(path)
-    require(file.stat().st_size < 8192, f"{path} is unexpectedly large")
-    text = file.read_text(encoding="utf-8")
-    require("save this" not in text, f"{path} contains a recovery-phrase banner")
-    rows.append(json.loads(text))
-
-for index, row in enumerate(rows, start=1):
-    name = f"simulator {index}"
+require(left.get("role") == "setup", "simulator 1 did not set up a phone")
+require(right.get("role") == "restore", "simulator 2 did not restore a phone")
+for name, row in (("simulator 1", left), ("simulator 2", right)):
     require(row.get("node_opened") is True, f"{name} did not open a node")
-    require(row.get("identity_key_bytes") == 32, f"{name} identity file is not 32 bytes")
-    require(row.get("phrase_from_ffi") is False, f"{name} got a phrase from the FFI")
+    require(row.get("family_database") is True, f"{name} is missing Family")
+    require(row.get("friends_database") is True, f"{name} is missing Friends")
+    require(row.get("photo_written") is True, f"{name} did not write the photo")
     require(row.get("thumbnail_exif") is False, f"{name} thumbnail has EXIF")
+    require(row.get("photo_record_omits_gps") is True, f"{name} photo record keeps GPS")
+    require(row.get("identity_key_bytes") == 32, f"{name} identity file is not 32 bytes")
+    require(row.get("device_id_excluded_from_backup") is True, f"{name} device id is not excluded from backup")
+    device = row.get("device_id") or ""
+    require(bool(hex64.fullmatch(device)), f"{name} device id is not 64 lowercase hex")
+    photo = row.get("photo_sha256") or ""
+    require(bool(hex64.fullmatch(photo)), f"{name} photo sha256")
+    require(row.get("photo_key") == photo, f"{name} photo key is not the sha256")
+    require(row.get("original_sha256") == photo, f"{name} original sha256 is not the Photo key")
     size = row.get("thumbnail_bytes")
     require(isinstance(size, int) and 0 < size <= 65536, f"{name} thumbnail size")
-    require(bool(hex64.fullmatch(row.get("photo_sha256") or "")), f"{name} photo sha256")
-    require(row.get("photo_record_omits_gps") is True, f"{name} photo record keeps GPS")
-    require(row.get("photo_written") is False, f"{name} wrote a photo without a social schema")
-    require(row.get("family_database") is False, f"{name} created Family without an FFI call")
-    require(row.get("friends_database") is False, f"{name} created Friends without an FFI call")
-    require(row.get("restore_available") is False, f"{name} restored without an FFI call")
-    require(row.get("item_roundtrip") is True, f"{name} did not round-trip a record")
-    device = row.get("device_id") or ""
-    if device:
-        require(bool(hex64.fullmatch(device)), f"{name} device id is not 64 hex")
-        require(row.get("device_id_excluded_from_backup") is True,
-                f"{name} device id is not excluded from backup")
-    print(f"{name}: node opened, photo sha256 {row['photo_sha256']}, device id {device or 'not written'}")
+    feed = row.get("feed")
+    require(isinstance(feed, list) and len(feed) == 1, f"{name} feed is not one post")
+    require(feed[0].get("post_id") == row.get("post_id"), f"{name} feed post does not match")
 
-left = rows[0].get("device_id") or ""
-right = rows[1].get("device_id") or ""
-if left and right:
-    require(left != right, "the two phones reused one device id")
-    print("fresh phones have different device ids")
-else:
-    print("device id: the core did not write log-sync/device-id on a phone")
+require(left.get("phrase_confirmed") is True, "simulator 1 did not confirm the phrase")
+require(left.get("phrase_word_count") == 24, "simulator 1 did not count 24 words")
+require(right.get("phrase_word_count") == 0, "simulator 2 stored a phrase count")
+require(left.get("family_id") == right.get("family_id"), "Family did not restore")
+require(left.get("friends_id") == right.get("friends_id"), "Friends did not restore")
+require(left.get("photo_sha256") == right.get("photo_sha256"), "the photo sha256 changed")
+require(left.get("post_id") == right.get("post_id"), "the post id changed")
+require(record(left["photo_record_json"], "photo") == record(right["photo_record_json"], "restored photo"),
+        "the photo record changed")
+require(record(left["post_record_json"], "post") == record(right["post_record_json"], "restored post"),
+        "the post record changed")
+require(left["feed"] == right["feed"], "the feed is not equal")
+require(left["device_id"] != right["device_id"], "the restored phone reused the device id")
 
-print("each phone generated its own photo; matching hashes are the same synthetic picture, not a restore")
-print("ffi gaps:")
-for gap in rows[0].get("gaps") or []:
-    print(f"- {gap}")
-print("ios proof: two simulators opened a node; the phrase was not printed; social write and phrase restore are not in the FFI")
+photo = left["photo_sha256"]
+print(f"(a) simulator 1 set up a node, confirmed the phrase, created Family and Friends, posted photo {photo}, device {left['device_id']}")
+print(f"(b) simulator 2 restored Family and Friends, the feed is equal, and the original sha256 equals the Photo key {photo}")
+print(f"(c) device ids differ: {left['device_id']} and {right['device_id']}")
+print("ios proof: the phrase was not printed")
 PY

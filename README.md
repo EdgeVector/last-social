@@ -159,27 +159,25 @@ thumbnails, 30 posts per page. A phrase-restore proof compares a fresh node
 with the node that wrote the posts.
 
 **M2, part A. An iPhone app on the simulator.** `ios/` is a SwiftUI app. "Set
-up on this phone" opens a new in-process node through `lastdb_ffi` (`Node.open`).
-The home is Application Support. The seed stays in the core. The app sets
-`LASTDB_SUPPRESS_RECOVERY_PHRASE` before open and does not read the identity
-file, so the recovery phrase is not a value Swift holds or logs. When the core
-has written `log-sync/device-id`, the app marks that file excluded from backup.
-It does not mint a device id.
+up on this phone" opens a new in-process node through `lastdb_ffi`. It shows
+the recovery phrase, confirms it, and creates Family and Friends from the
+`last-social-v1` setup document in the app. It then posts one synthetic JPEG
+through `putRecord`, with the SHA-256 of the original as the Photo key and a
+thumbnail of at most 64 KiB with GPS and EXIF left out. `deviceId` mints the
+device id, and the app marks `log-sync/device-id` excluded from backup. The
+seed stays in the core. Swift sets `LASTDB_SUPPRESS_RECOVERY_PHRASE` before
+open and does not read the identity file.
+
+"Restore on this phone" calls `restoreFromRecoveryPhrase`. A second simulator
+restores Family and Friends over a loopback relay. The feed matches, the
+original's SHA-256 equals the Photo key, and the restored device id is new.
+The phrase is passed between the simulators in a file and is not printed.
 
 The pinned LastDB commit is `ios/LASTDB_SHA`. `ios/scripts/build-xcframework.sh`
 builds `lastdb_ffi` with `--features embedded` for `aarch64-apple-ios-sim`, and
 for `aarch64-apple-ios` when that target links, then generates Swift bindings.
 The app is unsigned. `.github/workflows/ios.yml` runs on a push to `main` and
-on `workflow_dispatch`. It does not run on pull requests.
-
-Family and Friends would both be People setup `last-social-v1`. A post would
-use the same `social/Photo` record as M1: the key is the SHA-256 of the
-original, and the thumbnail is a JPEG of at most 64 KiB with GPS left out.
-The pinned core can store a string on `{namespace}/Item`. It cannot create
-those databases, write `social/Photo`, return the recovery phrase, or restore
-a node from a phrase. The app prepares one synthetic JPEG at runtime, shows
-that hash, and says the photo is not in the feed yet. QR pairing is part B,
-after LastDB links pairing import.
+on `workflow_dispatch`. It does not run on pull requests. QR pairing is part B.
 
 Mailbox invites are a later milestone. People documents that design. This
 version does not ask for the mailbox extension.

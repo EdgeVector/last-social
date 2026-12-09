@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 struct RootView: View {
+    @State private var session: PhoneSession?
     @State private var setup: PhoneSetup?
+    @State private var phrase = ""
     @State private var busy = false
     @State private var errorText: String?
     @State private var showRestore = false
@@ -14,13 +16,13 @@ struct RootView: View {
                     Button("Set up on this phone") {
                         startSetup()
                     }
-                    .disabled(busy || setup != nil)
+                    .disabled(busy || setup != nil || session != nil || !phrase.isEmpty)
                     .accessibilityIdentifier("setup-button")
 
                     Button("Restore on this phone") {
                         showRestore = true
                     }
-                    .disabled(busy)
+                    .disabled(busy || setup != nil)
                     .accessibilityIdentifier("restore-button")
                 } footer: {
                     Text("A new phone makes its own node. It does not log in.")
@@ -28,7 +30,7 @@ struct RootView: View {
 
                 if busy {
                     Section {
-                        ProgressView("Setting up")
+                        ProgressView(phrase.isEmpty ? "Setting up" : "Saving this phone")
                     }
                 }
 
@@ -39,60 +41,62 @@ struct RootView: View {
                     }
                 }
 
+                if !phrase.isEmpty {
+                    phraseSection
+                }
+
                 if let setup {
                     nodeSection(setup.report)
-                    photoSection(setup)
+                    feedSection(setup)
                 }
             }
             .navigationTitle("Last Social")
             .sheet(isPresented: $showRestore) {
-                RestoreView()
+                RestoreView { restored in
+                    setup = restored
+                    showRestore = false
+                }
             }
         }
     }
 
-    private func startSetup() {
-        busy = true
-        errorText = nil
-        Task {
-            do {
-                let created = try await Task.detached {
-                    try PhoneSession().createPhone()
-                }.value
-                setup = created
-            } catch {
-                errorText = error.localizedDescription
+    private var phraseSection: some View {
+        Section("Recovery phrase") {
+            Text("Write these words down. They stay on this screen until you confirm them.")
+            Text(phrase)
+                .font(.body.monospaced())
+                .textSelection(.enabled)
+                .accessibilityIdentifier("recovery-phrase")
+            Button("I saved this phrase") {
+                confirmPhrase()
             }
-            busy = false
+            .disabled(busy)
+            .accessibilityIdentifier("confirm-phrase")
         }
     }
 
     @ViewBuilder
     private func nodeSection(_ report: PhoneReport) -> some View {
         Section("This phone") {
-            Text("The node is in Application Support. The seed stays in the core.")
-            Text("The core did not return a recovery phrase, so there is nothing to confirm.")
-                .accessibilityIdentifier("phrase-gap")
+            Text(report.role == "restore"
+                 ? "This phone restored Family and Friends. The seed stayed in the core."
+                 : "The node is in Application Support. The seed stays in the core.")
             LabeledContent("Family") {
-                Text(report.familyDatabase ? "Created" : "Not created")
+                Text(report.familyDatabase ? "Created" : "Missing")
             }
             LabeledContent("Friends") {
-                Text(report.friendsDatabase ? "Created" : "Not created")
+                Text(report.friendsDatabase ? "Created" : "Missing")
             }
-            if report.deviceId.isEmpty {
-                Text("The core has not written a device id.")
-            } else {
-                Text(report.deviceIdExcludedFromBackup
-                     ? "The device id file is excluded from backup."
-                     : "The device id file could not be excluded from backup.")
-                    .accessibilityIdentifier("device-id-backup")
-            }
+            Text(report.deviceIdExcludedFromBackup
+                 ? "The device id file is excluded from backup."
+                 : "The device id file could not be excluded from backup.")
+                .accessibilityIdentifier("device-id-backup")
         }
     }
 
     @ViewBuilder
-    private func photoSection(_ setup: PhoneSetup) -> some View {
-        Section("Photo") {
+    private func feedSection(_ setup: PhoneSetup) -> some View {
+        Section("Feed") {
             if let image = UIImage(data: setup.imageJPEG) {
                 Image(uiImage: image)
                     .resizable()
@@ -104,21 +108,74 @@ struct RootView: View {
                 .font(.caption.monospaced())
                 .textSelection(.enabled)
                 .accessibilityIdentifier("photo-sha")
-            Text("Not in the feed yet. This JPEG is the original and the thumbnail. It has no GPS. The core cannot write a social/Photo record.")
-                .accessibilityIdentifier("photo-gap")
+            Text(postBody(setup.report))
+                .accessibilityIdentifier("feed-post")
+            Text("The photo key is the SHA-256 of the original. The thumbnail has no GPS.")
         }
-        Section("Not available from the core yet") {
-            ForEach(setup.report.gaps, id: \.self) { gap in
-                Text(gap)
+    }
+
+    private func startSetup() {
+        busy = true
+        errorText = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let phone = PhoneSession()
+                let words = try phone.openNewPhone()
+                DispatchQueue.main.async {
+                    session = phone
+                    phrase = words
+                    busy = false
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    errorText = PhoneSession.redact(error.localizedDescription)
+                    busy = false
+                }
             }
         }
+    }
+
+    private func confirmPhrase() {
+        guard let session else { return }
+        busy = true
+        errorText = nil
+        phrase.removeAll(keepingCapacity: false)
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let created = try session.confirmAndFinish()
+                DispatchQueue.main.async {
+                    setup = created
+                    self.session = nil
+                    busy = false
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    errorText = PhoneSession.redact(error.localizedDescription)
+                    busy = false
+                    if phrase.isEmpty, let again = session.currentPhrase() {
+                        phrase = again
+                    }
+                }
+            }
+        }
+    }
+
+    private func postBody(_ report: PhoneReport) -> String {
+        guard let data = report.postRecordJSON.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let body = object["body"] as? String else {
+            return "The post is in Family."
+        }
+        return body
     }
 }
 
 private struct RestoreView: View {
     @Environment(\.dismiss) private var dismiss
+    var onRestored: (PhoneSetup) -> Void
     @State private var phrase = ""
     @State private var message: String?
+    @State private var busy = false
 
     var body: some View {
         NavigationStack {
@@ -128,21 +185,45 @@ private struct RestoreView: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("restore-phrase")
                 Button("Restore") {
-                    let entered = phrase
-                    phrase = ""
-                    message = PhoneSession.restore(phrase: entered)
+                    restore()
                 }
-                .disabled(phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(busy || phrase.split(whereSeparator: { $0.isWhitespace }).count != 24)
                 .accessibilityIdentifier("restore-submit")
+                if busy {
+                    ProgressView("Restoring")
+                }
                 if let message {
                     Text(message)
-                        .accessibilityIdentifier("restore-gap")
+                        .accessibilityIdentifier("restore-message")
                 }
             }
             .navigationTitle("Restore")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func restore() {
+        let entered = phrase
+        phrase.removeAll(keepingCapacity: false)
+        busy = true
+        message = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            var held = entered
+            defer { held.removeAll(keepingCapacity: false) }
+            do {
+                let restored = try PhoneSession().restore(phrase: held)
+                DispatchQueue.main.async {
+                    busy = false
+                    onRestored(restored)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    busy = false
+                    message = PhoneSession.redact(error.localizedDescription)
                 }
             }
         }

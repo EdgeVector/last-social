@@ -73,6 +73,27 @@ if ! grep -q 'catchUpInProcess' "$SWIFT/lastdb_ffi.swift"; then
   echo "Swift bindings do not contain catchUpInProcess"
   exit 1
 fi
+for symbol in \
+  recoveryPhrase \
+  confirmRecoveryPhrase \
+  createDatabase \
+  listDatabases \
+  putRecord \
+  getRecord \
+  listRecords \
+  readOriginal \
+  readInline \
+  restoreFromRecoveryPhrase \
+  deviceId \
+  recordJson \
+  inlineFile \
+  mediaType
+do
+  if ! grep -q "$symbol" "$SWIFT/lastdb_ffi.swift"; then
+    echo "Swift bindings do not contain $symbol"
+    exit 1
+  fi
+done
 # `open` is a Swift keyword, so the declaration may be `func `open``.
 if ! grep -E -q 'func `?open`?\(' "$SWIFT/lastdb_ffi.swift"; then
   echo "Swift bindings do not contain Node.open"
@@ -133,6 +154,12 @@ if [[ ! -s "$SLICE" ]]; then
 fi
 ln -sfn "$SLICE" "$BUILD/liblastdb_ffi-sim.a"
 echo "XCFramework $XC"
+cargo build -p reference_relay --locked --bin reference_relay
+if [[ ! -s "$SRC/target/debug/reference_relay" ]]; then
+  echo "the loopback relay was not built"
+  exit 1
+fi
+echo "reference relay $SRC/target/debug/reference_relay"
 if [[ -n "$DEVICE_LIB" ]]; then
   echo "device slice: unsigned aarch64-apple-ios"
 else

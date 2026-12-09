@@ -33,7 +33,7 @@ struct PhotoDraft: Sendable {
     }
 
     /// The social/Photo fields M1 writes. GPS is absent, not stored as zero.
-    func recordFields(takenAt: String) -> [String: any Sendable] {
+    func recordFields(takenAt: String) -> [String: Any] {
         [
             "photo_taken_at": takenAt,
             "photo_caption": "",
