@@ -1,7 +1,8 @@
 """Create an album and open one original photo.
 
 `album create` hashes each original, writes a JPEG thumbnail of at most 64 KiB,
-and sends that thumbnail as inline_file. The original goes out as the record
+and sends that thumbnail as inline_file. A Photo already stored at that hash is
+reused, so a second album can include it. The original goes out as the record
 file on the same Photo create. LastDB uploads that blob before it appends the
 record, which is what the relay requires. Album, AlbumItem, and the album Post
 are written after every Photo create has been applied.
@@ -20,7 +21,7 @@ from pathlib import Path
 from errors import AppError
 from photos import load_image, sha256, write_thumbnail
 from posts import now, uuid7
-from records import create_record, read_point, read_range
+from records import create_record, read_point, read_range, read_result
 from schemas import ALBUM, ALBUM_ITEM, PHOTO, POST
 
 
@@ -33,6 +34,22 @@ def node_key(client):
     if not isinstance(key, str) or len(key) != 64:
         raise AppError("LastDB did not return this node's public key")
     return key
+
+
+def find_photo(client, database, photo_id):
+    """The Photo already stored at this content hash, or None."""
+    result = read_result(client, {"database": database, "schema": PHOTO, "key": {"hash": photo_id}})
+    rows = result.get("records")
+    if not isinstance(rows, list):
+        raise AppError("LastDB returned a read result with no records")
+    if not rows:
+        return None
+    row = rows[0]
+    record = row.get("record") if isinstance(row, dict) else None
+    revision = row.get("revision") if isinstance(row, dict) else None
+    if not isinstance(record, dict) or not isinstance(revision, str) or not revision:
+        raise AppError("LastDB returned an invalid record")
+    return row
 
 
 def create_album(client, database, title, photos, description=""):
@@ -55,6 +72,20 @@ def create_album(client, database, title, photos, description=""):
     post_id = uuid7()
     stored = []
     for position, photo in enumerate(loaded, start=1):
+        # The Photo key is the content hash, so a second album, or a retry
+        # after a partial create, finds the record and does not create it again.
+        existing = find_photo(client, database, photo["sha256"])
+        if existing is not None:
+            thumb = thumbnail_fields(existing.get("inline_file"), photo["sha256"], position)
+            stored.append({
+                "photo_id": photo["sha256"],
+                "position": position,
+                "revision": existing["revision"],
+                "thumbnail_sha256": thumb["sha256"],
+                "thumbnail_bytes": thumb["size"],
+                "reused": True,
+            })
+            continue
         thumb_path, thumb_sha, thumb_size = write_thumbnail(photo["image"])
         try:
             record = {
@@ -88,6 +119,7 @@ def create_album(client, database, title, photos, description=""):
             "revision": created["revision"],
             "thumbnail_sha256": thumb_sha,
             "thumbnail_bytes": thumb_size,
+            "reused": False,
         })
     create_record(client, database, ALBUM, post_id, None, {
         "title": title.strip(),

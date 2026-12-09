@@ -684,10 +684,27 @@ def prove_node():
         for (path, digest), photo in zip(photos, stored):
             require(photo.get("photo_id") == digest, "a Photo key is not the SHA-256 of the original")
             require(photo.get("thumbnail_bytes", 0) <= 65536, "a thumbnail is larger than 64 KiB")
+            require(photo.get("reused") is False, "a new photo was treated as already stored")
         opened = prove_originals(home_a, database, [digest for _path, digest in photos], secret)
         require(all(kind == "app-socket" and local for kind, local in opened),
                 "node A did not open the originals from file.local")
         print("node A photo open: app socket, file.local set, sha256 matches the Photo key", flush=True)
+        again = app_json(
+            home_a, "album", "create", "--db", "family", "--title", "Same photos",
+            *(arg for path, _digest in photos for arg in ("--photo", str(path))),
+            secret=secret, timeout=180)
+        again_photos = again.get("photos")
+        require(isinstance(again_photos, list) and len(again_photos) == 3,
+                "the second album did not store three photos")
+        require(all(photo.get("reused") is True for photo in again_photos),
+                "an existing photo was created again")
+        require([photo["photo_id"] for photo in again_photos] == [photo["photo_id"] for photo in stored],
+                "the second album did not reuse the photo keys")
+        require(
+            [photo["thumbnail_sha256"] for photo in again_photos]
+            == [photo["thumbnail_sha256"] for photo in stored],
+            "the reused thumbnail differs")
+        print("album: a second album reused the three photo records", flush=True)
         for number in range(26):
             app_json(
                 home_a, "post", "create", "--db", "family",
@@ -703,6 +720,13 @@ def prove_node():
                 "the feed thumbnail order differs from the album")
         require([item[2] for item in thumbs] == [photo["thumbnail_sha256"] for photo in stored],
                 "the feed thumbnail sha256 differs from the album")
+        again_posts = [post for post in view_a if post["post_id"] == again["post_id"]]
+        require(len(again_posts) == 1, "the second album is not on the feed")
+        again_thumbs = again_posts[0]["thumbnails"]
+        require([item[1] for item in again_thumbs] == [photo["photo_id"] for photo in stored],
+                "the reused album is not in photo order")
+        require([item[2] for item in again_thumbs] == [photo["thumbnail_sha256"] for photo in stored],
+                "the reused album thumbnail sha256 differs")
         long_posts = [post for post in view_a if post["post_id"] == posted["post_id"]]
         require(len(long_posts) == 1 and long_posts[0]["body"] == text, "the long post is not on the feed")
         photo_row = app_json(home_a, "show", "social/Photo", stored[0]["photo_id"], "--db", "family", secret=secret)
