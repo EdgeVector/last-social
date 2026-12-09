@@ -268,7 +268,7 @@ final class PhoneSession: @unchecked Sendable {
             throw PhoneError("a restore needs a fresh home")
         }
         let ids = try Self.databaseIdsForRestore(root: root)
-        try {
+        func runRestore() throws {
             let entered = held
             try Self.onCoreStack {
                 try Self.redacted {
@@ -281,6 +281,7 @@ final class PhoneSession: @unchecked Sendable {
                 }
             }
         }
+        try runRestore()
         held.removeAll(keepingCapacity: false)
         let node = try Self.redacted { try Node.open(dataDir: home.path, relayUrl: relay) }
         self.node = node
