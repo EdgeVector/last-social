@@ -47,5 +47,8 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Build the XCFramework
         run: ios/scripts/build-xcframework.sh
+      # This job does not upload files. proof.sh deletes the recovery-phrase
+      # file as soon as the restore has read it, and deletes the local
+      # result bundles before this job can finish. The phrase is not logged.
       - name: Prove two simulators
         run: ios/scripts/proof.sh

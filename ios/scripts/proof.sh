@@ -1,6 +1,8 @@
 #!/bin/bash
 # Two simulators. Simulator 1 creates a node and posts a photo. Simulator 2
-# restores from the recovery phrase. The phrase is never printed.
+# restores from the recovery phrase. The phrase is never printed. The only
+# copy on disk is removed as soon as the restore has read it. This script
+# uploads nothing: no artifact, no log file, and no result bundle.
 
 set -euo pipefail
 
@@ -24,6 +26,10 @@ if grep -nE 'pairingImport\(' "$ROOT/ios/LastSocial/"*.swift; then
 fi
 if grep -n 'identity.key' "$ROOT/ios/LastSocial/"*.swift | grep -q 'contentsOf'; then
   echo "the app reads the identity file"
+  exit 1
+fi
+if grep -nE 'actions/upload-artifact|uses:.*upload-artifact' "$ROOT/.github/workflows/"*.yml; then
+  echo "the workflow uploads an artifact"
   exit 1
 fi
 
@@ -57,6 +63,40 @@ UDID1=""
 UDID2=""
 RELAY_PID=""
 PHRASE_PID=""
+
+# Overwrite and unlink every recovery-phrase file. include_build is "yes"
+# or "no". Remaining arguments are simulator UDIDs.
+shred_phrase_files() {
+  python3 - "$1" "$BUILD" "${@:2}" << 'PY' || true
+import pathlib, sys
+
+def shred(path):
+    if not path.is_file():
+        return
+    size = path.stat().st_size
+    path.write_bytes(b"\0" * size)
+    path.unlink()
+
+include_build = sys.argv[1] == "yes"
+build = pathlib.Path(sys.argv[2])
+if include_build:
+    shred(build / "phrase-handoff")
+home = pathlib.Path.home() / "Library/Developer/CoreSimulator/Devices"
+for udid in sys.argv[3:]:
+    if not udid:
+        continue
+    root = home / udid / "data/Containers/Data/Application"
+    if not root.is_dir():
+        continue
+    for found in list(root.rglob("*phrase-handoff*")):
+        shred(found)
+PY
+}
+
+remove_result_bundles() {
+  rm -rf "$BUILD/result-1.xcresult" "$BUILD/result-2.xcresult"
+}
+
 cleanup() {
   local status=$?
   if [[ -n "$RELAY_PID" ]]; then
@@ -65,6 +105,8 @@ cleanup() {
   if [[ -n "$PHRASE_PID" ]]; then
     kill "$PHRASE_PID" >/dev/null 2>&1 || true
   fi
+  shred_phrase_files yes "$UDID1" "$UDID2"
+  remove_result_bundles
   if [[ -n "$UDID1" ]]; then
     xcrun simctl delete "$UDID1" >/dev/null 2>&1 || true
   fi
@@ -90,16 +132,6 @@ for key, value in (
         raise SystemExit(0)
 file.write_text(text, encoding="utf-8")
 PY
-  if [[ -f "$BUILD/phrase-handoff" ]]; then
-    python3 - "$BUILD/phrase-handoff" << 'PY' || true
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-if path.exists():
-    size = path.stat().st_size
-    path.write_bytes(b"\0" * size)
-    path.unlink()
-PY
-  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -185,6 +217,7 @@ run_test() {
   local test=$3
   local log="$BUILD/xcodebuild-$label.log"
   rm -rf "$BUILD/result-$label.xcresult"
+  set +e
   xcodebuild test \
     -project "$ROOT/ios/LastSocial.xcodeproj" \
     -scheme LastSocial \
@@ -195,9 +228,40 @@ run_test() {
     CODE_SIGNING_REQUIRED=NO \
     -only-testing:"LastSocialTests/ProofTests/$test" \
     2>&1 | tee "$log"
+  local status=${PIPESTATUS[0]}
+  set -e
   if grep -q 'recovery phrase (save this' "$log"; then
     echo "the core printed a recovery phrase"
     exit 1
+  fi
+  if [[ -f "$BUILD/phrase-handoff" ]]; then
+    if ! python3 - "$BUILD/phrase-handoff" "$log" "$BUILD/result-$label.xcresult" << 'PY'
+import pathlib, sys
+needle = pathlib.Path(sys.argv[1]).read_bytes().strip()
+
+def leaked(path):
+    file = pathlib.Path(path)
+    if not file.exists():
+        return False
+    if file.is_file():
+        return needle in file.read_bytes()
+    for child in file.rglob("*"):
+        if child.is_file() and needle in child.read_bytes():
+            return True
+    return False
+
+for path in sys.argv[2:]:
+    if leaked(path):
+        raise SystemExit(1)
+PY
+    then
+      echo "the recovery phrase was written to a log or a result bundle"
+      exit 1
+    fi
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    echo "xcodebuild test failed"
+    exit "$status"
   fi
 }
 
@@ -210,6 +274,8 @@ set_scheme "$RELAY_URL" "" ""
 run_test 1 "$UDID1" testSetupPhone
 copy_tree_file "$UDID1" proof-result.json "$BUILD/proof-1.json"
 copy_tree_file "$UDID1" phrase-handoff "$BUILD/phrase-handoff"
+# The runner copy is the one the second phone will read. Drop simulator 1's file now.
+shred_phrase_files no "$UDID1"
 DATABASE_IDS=$(python3 - "$BUILD/proof-1.json" << 'PY'
 import json, pathlib, sys
 row = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -241,6 +307,7 @@ if child == 0:
     conn.recv(4096)
     head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(phrase)}\r\nConnection: close\r\n\r\n".encode()
     conn.sendall(head + phrase)
+    phrase = b"\0" * len(phrase)
     conn.close()
     os._exit(0)
 pathlib.Path(sys.argv[2]).write_text(f"{port}\n{child}\n", encoding="utf-8")
@@ -281,29 +348,64 @@ xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_RELAY_URL "$RELAY_URL" 
 xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_PHRASE_PORT "$PHRASE_PORT" || true
 xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_DATABASE_IDS "$DATABASE_IDS" || true
 run_test 2 "$UDID2" testRestoredPhone
+if [[ -n "$PHRASE_PID" ]]; then
+  kill "$PHRASE_PID" >/dev/null 2>&1 || true
+  PHRASE_PID=""
+fi
 copy_tree_file "$UDID2" proof-result.json "$BUILD/proof-2.json"
 
-python3 - "$BUILD/proof-1.json" "$BUILD/proof-2.json" "$BUILD/phrase-handoff" "$BUILD/xcodebuild-1.log" "$BUILD/xcodebuild-2.log" "$BUILD/relay.err" "$SCHEME" << 'PY'
+python3 - "$BUILD/proof-1.json" "$BUILD/proof-2.json" "$BUILD/phrase-handoff" "$BUILD/xcodebuild-1.log" "$BUILD/xcodebuild-2.log" "$BUILD/relay.err" "$SCHEME" "$BUILD/result-1.xcresult" "$BUILD/result-2.xcresult" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID1/data/Containers/Data/Application" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID2/data/Containers/Data/Application" << 'PY'
 import json
 import pathlib
 import re
 import sys
 
-proof_1, proof_2, phrase_path, log_1, log_2, relay_err, scheme = sys.argv[1:]
-phrase = pathlib.Path(phrase_path).read_text(encoding="utf-8").strip()
+(
+    proof_1, proof_2, phrase_path, log_1, log_2, relay_err, scheme,
+    bundle_1, bundle_2, device_1, device_2,
+) = sys.argv[1:]
+
+def shred(path):
+    file = pathlib.Path(path)
+    if not file.is_file():
+        return
+    size = file.stat().st_size
+    file.write_bytes(b"\0" * size)
+    file.unlink()
+
+phrase_file = pathlib.Path(phrase_path)
+phrase = phrase_file.read_text(encoding="utf-8").strip()
+# The restore has read the phrase. Remove every on-disk copy before any
+# log or result bundle is inspected, so a later failure cannot upload it.
+shred(phrase_file)
+for root in (device_1, device_2):
+    directory = pathlib.Path(root)
+    if not directory.is_dir():
+        continue
+    for found in list(directory.rglob("*phrase-handoff*")):
+        shred(found)
+if phrase_file.exists():
+    raise SystemExit("the phrase file was still on disk after the restore")
+
 words = phrase.split()
 if not (len(words) == 24 and all(word.isascii() and word.isalpha() for word in words)):
     raise SystemExit("the handoff was not a 24-word phrase")
+needle = phrase.encode()
 
 def leaked(path):
     file = pathlib.Path(path)
     if not file.exists():
         return False
-    return phrase in file.read_text(encoding="utf-8", errors="replace")
+    if file.is_file():
+        return needle in file.read_bytes()
+    for child in file.rglob("*"):
+        if child.is_file() and needle in child.read_bytes():
+            return True
+    return False
 
-for path in (proof_1, proof_2, log_1, log_2, relay_err, scheme):
+for path in (proof_1, proof_2, log_1, log_2, relay_err, scheme, bundle_1, bundle_2):
     if leaked(path):
-        raise SystemExit("the recovery phrase was written to a log or a result file")
+        raise SystemExit("the recovery phrase was written to a log or a result bundle")
 
 hex64 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -373,5 +475,25 @@ photo = left["photo_sha256"]
 print(f"(a) simulator 1 set up a node, confirmed the phrase, created Family and Friends, posted photo {photo}, device {left['device_id']}")
 print(f"(b) simulator 2 restored Family and Friends, the feed is equal, and the original sha256 equals the Photo key {photo}")
 print(f"(c) device ids differ: {left['device_id']} and {right['device_id']}")
-print("ios proof: the phrase was not printed")
+print("ios proof: the phrase file was deleted when the restore read it, and it was not printed")
+phrase = ""
+PY
+remove_result_bundles
+shred_phrase_files yes "$UDID1" "$UDID2"
+python3 - "$BUILD" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID1" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID2" << 'PY'
+import pathlib, sys
+build, device_1, device_2 = sys.argv[1:]
+leftovers = []
+root = pathlib.Path(build)
+if root.is_dir():
+    leftovers.extend(path for path in root.rglob("*phrase-handoff*") if path.is_file())
+for device in (device_1, device_2):
+    directory = pathlib.Path(device)
+    if directory.is_dir():
+        leftovers.extend(path for path in directory.rglob("*phrase-handoff*") if path.is_file())
+for bundle in (root / "result-1.xcresult", root / "result-2.xcresult"):
+    if bundle.exists():
+        raise SystemExit("a result bundle was still on disk")
+if leftovers:
+    raise SystemExit("a phrase file was still on disk")
 PY
