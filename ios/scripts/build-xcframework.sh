@@ -66,10 +66,18 @@ cargo run -p lastdb_ffi --bin uniffi-bindgen --features bindgen --locked -- \
   "$SIM_LIB"
 if [[ ! -s "$SWIFT/lastdb_ffi.swift" ]]; then
   echo "Swift bindings were not generated"
+  ls -la "$SWIFT" || true
   exit 1
 fi
-grep -q 'catchUpInProcess' "$SWIFT/lastdb_ffi.swift"
-grep -q 'func open' "$SWIFT/lastdb_ffi.swift"
+if ! grep -q 'catchUpInProcess' "$SWIFT/lastdb_ffi.swift"; then
+  echo "Swift bindings do not contain catchUpInProcess"
+  exit 1
+fi
+# `open` is a Swift keyword, so the declaration may be `func `open``.
+if ! grep -E -q 'func `?open`?\(' "$SWIFT/lastdb_ffi.swift"; then
+  echo "Swift bindings do not contain Node.open"
+  exit 1
+fi
 
 HEADER=$(find "$SWIFT" -maxdepth 1 -name '*.h' -print -quit)
 if [[ -z "$HEADER" ]]; then
@@ -87,13 +95,21 @@ print(names[0])
 PY
 )
 HEADER_NAME=$(basename "$HEADER")
-rm -f "$SWIFT"/*.modulemap
-cat > "$SWIFT/module.modulemap" << EOF
+GENERATED_MAP=$(find "$SWIFT" -maxdepth 1 -name '*.modulemap' -print -quit)
+if [[ -n "$GENERATED_MAP" && "$(basename "$GENERATED_MAP")" != "module.modulemap" ]]; then
+  mv "$GENERATED_MAP" "$SWIFT/module.modulemap"
+fi
+if [[ ! -s "$SWIFT/module.modulemap" ]]; then
+  cat > "$SWIFT/module.modulemap" << EOF
 module $MODULE {
     header "$HEADER_NAME"
     export *
 }
 EOF
+fi
+# One map only. A second copy of the same module makes the Swift import fail.
+find "$SWIFT" -maxdepth 1 -name '*.modulemap' ! -name 'module.modulemap' -delete
+echo "Swift bindings generated"
 
 HEADERS="$BUILD/headers"
 rm -rf "$HEADERS"
