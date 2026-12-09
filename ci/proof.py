@@ -149,15 +149,15 @@ def owner_home():
 
 
 def node_key():
-    descriptor, path = tempfile.mkstemp(prefix="last-social-contact-", dir="/tmp")
-    os.close(descriptor)
+    directory = Path(tempfile.mkdtemp(prefix="last-social-contact-", dir="/tmp"))
+    path = directory / "contact"
     try:
         result = dev(
             "exec", "owner", "--",
-            "lastdb", "--data-dir", owner_home(), "share", "contact", "--out", path,
+            "lastdb", "--data-dir", owner_home(), "share", "contact", "--out", str(path),
             timeout=30, echo=False)
     finally:
-        os.unlink(path)
+        shutil.rmtree(directory, ignore_errors=True)
     try:
         body = json.loads(result.stdout)
     except ValueError as error:
