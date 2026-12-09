@@ -2,10 +2,16 @@ name: iOS simulator
 
 # Push to main, and a manual dispatch. Not pull_request: a fork cannot start
 # this job. No secrets, no Apple signing.
+#
+# GitHub registers workflow_dispatch only after this file is on the default
+# branch. The proof branch is listed so a push of that branch runs the job
+# before then. It is not a pull_request trigger.
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - cursor/last-social-m2-a-3a0b
   workflow_dispatch:
 
 permissions:
