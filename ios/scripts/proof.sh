@@ -123,9 +123,11 @@ for key, value in (
     ("LAST_SOCIAL_PHRASE_PORT", port),
     ("LAST_SOCIAL_DATABASE_IDS", ids),
 ):
+    def place(match, literal=value):
+        return match.group(1) + literal + match.group(2)
     text, count = re.subn(
         rf'(key = "{key}"\s+value = ")[^"]*(")',
-        rf"\1{value}\2",
+        place,
         text,
     )
     if count < 1:
@@ -183,9 +185,11 @@ for key, value in (
     ("LAST_SOCIAL_PHRASE_PORT", port),
     ("LAST_SOCIAL_DATABASE_IDS", ids),
 ):
+    def place(match, literal=value):
+        return match.group(1) + literal + match.group(2)
     text, count = re.subn(
         rf'(key = "{key}"\s+value = ")[^"]*(")',
-        rf"\1{value}\2",
+        place,
         text,
     )
     if count < 1:
