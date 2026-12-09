@@ -1,0 +1,64 @@
+{
+  "app_id": "last-social",
+  "version": "0.1.0",
+  "source": "https://github.com/EdgeVector/last-social.git",
+  "audience": "public",
+  "metadata": {
+    "display_name": "Last Social",
+    "description": "A family and friends feed on the LastDB social schemas.",
+    "homepage_url": "https://github.com/EdgeVector/last-social"
+  },
+  "contract_surfaces": [
+    "http"
+  ],
+  "run": {
+    "runtime": "command",
+    "entrypoint": "src/last-social"
+  },
+  "dependencies": {
+    "people": "^1.2.0"
+  },
+  "access": {
+    "read": [
+      "social/Album",
+      "social/AlbumItem",
+      "social/Photo",
+      "social/Comment",
+      "social/Post",
+      "social/Reaction",
+      "social/Member"
+    ],
+    "write": [
+      "social/Album",
+      "social/AlbumItem",
+      "social/Photo",
+      "social/Comment",
+      "social/Post",
+      "social/Reaction",
+      "social/Member"
+    ],
+    "extensions": [
+      "databases",
+      "changes"
+    ]
+  },
+  "install": {
+    "links": [
+      {
+        "source": "src/last-social",
+        "command": "last-social"
+      }
+    ],
+    "probe": [
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "src/last-social",
+          "check"
+        ],
+        "timeout_s": 15
+      }
+    ]
+  }
+}
