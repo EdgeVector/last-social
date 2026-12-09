@@ -42,6 +42,7 @@ final class ProofTests: XCTestCase {
         let words = try loadPhrase()
         var held = words
         defer { held.removeAll(keepingCapacity: false) }
+        print("LAST_SOCIAL_PROOF restore-start")
         let setup = try PhoneSession().restore(phrase: held)
         held.removeAll(keepingCapacity: false)
         let report = setup.report

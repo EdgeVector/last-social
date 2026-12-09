@@ -263,13 +263,18 @@ final class PhoneSession: @unchecked Sendable {
             throw PhoneError("a restore needs a fresh home")
         }
         let ids = try Self.databaseIdsForRestore(root: root)
-        try Self.redacted {
-            try restoreFromRecoveryPhrase(
-                phrase: held,
-                destination: home.path,
-                relayUrl: relay,
-                databaseIds: ids
-            )
+        try {
+            let entered = held
+            try Self.onCoreStack {
+                try Self.redacted {
+                    try restoreFromRecoveryPhrase(
+                        phrase: entered,
+                        destination: home.path,
+                        relayUrl: relay,
+                        databaseIds: ids
+                    )
+                }
+            }
         }
         held.removeAll(keepingCapacity: false)
         let node = try Self.redacted { try Node.open(dataDir: home.path, relayUrl: relay) }
@@ -530,6 +535,45 @@ final class PhoneSession: @unchecked Sendable {
         let hex = bytes.map { String(format: "%02x", $0) }.joined()
         let chars = Array(hex)
         return "\(String(chars[0..<8]))-\(String(chars[8..<12]))-\(String(chars[12..<16]))-\(String(chars[16..<20]))-\(String(chars[20..<32]))"
+    }
+
+    /// `restoreFromRecoveryPhrase` blocks in `block_on` on the caller, and the
+    /// core's social proof gives that caller a 64 MiB stack. On the test
+    /// runner's main thread the same call also stops the runner from
+    /// answering, so xcodebuild treats the still-running restore as a crash.
+    /// The main thread keeps its run loop alive until the core thread finishes.
+    private static func onCoreStack<T>(_ work: @escaping () throws -> T) throws -> T {
+        final class Slot: @unchecked Sendable {
+            var result: Result<T, Error>?
+            var done = false
+        }
+        let slot = Slot()
+        let finished = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            slot.result = Result(catching: work)
+            finished.signal()
+            DispatchQueue.main.async {
+                slot.done = true
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
+        }
+        thread.stackSize = 64 * 1024 * 1024
+        thread.start()
+        if Thread.isMainThread {
+            while !slot.done {
+                RunLoop.current.run(mode: .common, before: .distantFuture)
+            }
+        } else {
+            finished.wait()
+        }
+        switch slot.result {
+        case .success(let value):
+            return value
+        case .failure(let error):
+            throw error
+        case nil:
+            throw PhoneError("the core thread stopped")
+        }
     }
 
     private static func redacted<T>(_ body: () throws -> T) throws -> T {
