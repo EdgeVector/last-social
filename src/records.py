@@ -1,8 +1,8 @@
 """Keyed reads and creates for the seven social schemas.
 
-`post create` is the post command. The other five record shapes, and a post
-with an album id, go through `record create` until M1 adds album and photo
-commands. M1 keeps this writer and adds `album create` in albums.py.
+`post create` writes a post. `album create` writes a photo, an album, its
+items, and the album post through `create_record`. A Photo create can attach
+the original file and the thumbnail. `record create` stays the general writer.
 """
 
 from __future__ import annotations
@@ -36,16 +36,19 @@ def point(schema, key, range_key):
     return {"hash": key}
 
 
-def read_record(client, database, schema, key, range_key):
-    schema = canonical_schema(schema)
-    point_key = point(schema, key, range_key)
-    item = {"database": database, "schema": schema, "key": point_key}
+def read_result(client, item):
     result = client.read([item])[0]
     if not isinstance(result, dict):
         raise AppError("LastDB returned an invalid read result")
     if "error" in result:
-        code, message = result["error"].get("code"), result["error"].get("message")
-        raise AppError(message or code or "read failed")
+        error = result["error"]
+        if isinstance(error, dict):
+            raise AppError(error.get("message") or error.get("code") or "read failed")
+        raise AppError("read failed")
+    return result
+
+
+def one_row(schema, result):
     rows = result.get("records")
     if not isinstance(rows, list):
         raise AppError("LastDB returned a read result with no records")
@@ -56,9 +59,52 @@ def read_record(client, database, schema, key, range_key):
     revision = row.get("revision") if isinstance(row, dict) else None
     if not isinstance(fields, dict) or not isinstance(revision, str) or not revision:
         raise AppError("LastDB returned an invalid record")
-    shown = {"schema": schema, "key": point_key["hash"], "revision": revision, "record": fields}
+    return row
+
+
+def read_point(client, database, schema, point_key, *, file=False):
+    item = {"database": database, "schema": schema, "key": point_key}
+    if file:
+        item["file"] = True
+    return one_row(schema, read_result(client, item))
+
+
+def read_range(client, database, schema, hash_key):
+    """Every record under one hash. Pages follow the cursor. There is no sleep."""
+    found = []
+    cursor = None
+    for _ in range(20):
+        item = {"database": database, "schema": schema, "range": {"hash": hash_key}, "limit": 1000}
+        if cursor:
+            item["cursor"] = cursor
+        result = read_result(client, item)
+        rows = result.get("records")
+        if not isinstance(rows, list):
+            raise AppError("LastDB returned a range with no records")
+        found.extend(rows)
+        nxt = result.get("next_cursor")
+        if not nxt or nxt == cursor:
+            return found
+        cursor = nxt
+    raise AppError("the range pages did not end")
+
+
+def read_record(client, database, schema, key, range_key):
+    schema = canonical_schema(schema)
+    point_key = point(schema, key, range_key)
+    row = read_point(client, database, schema, point_key)
+    fields = row["record"]
+    shown = {"schema": schema, "key": point_key["hash"], "revision": row["revision"], "record": fields}
     if "range" in point_key:
         shown["range"] = point_key["range"]
+    inline = row.get("inline_file")
+    if isinstance(inline, dict):
+        shown["inline_file"] = {
+            "name": inline.get("name"),
+            "media_type": inline.get("media_type"),
+            "size": inline.get("size"),
+            "sha256": inline.get("sha256"),
+        }
     return shown
 
 
@@ -79,7 +125,21 @@ def load_record(text, path):
     return record
 
 
-def create_record(client, database, schema, key, range_key, record):
+def attachment(value, label):
+    if value is None:
+        return None
+    path = value.get("path") if isinstance(value, dict) else None
+    if not isinstance(path, str) or not path:
+        raise AppError(f"a {label} needs a path")
+    attached = {"path": path}
+    for name in ("name", "media_type"):
+        field = value.get(name)
+        if isinstance(field, str) and field:
+            attached[name] = field
+    return attached
+
+
+def create_record(client, database, schema, key, range_key, record, *, file=None, inline_file=None):
     schema = canonical_schema(schema)
     point_key = point(schema, key, range_key)
     mutation = {
@@ -89,6 +149,14 @@ def create_record(client, database, schema, key, range_key, record):
         "key": point_key,
         "record": record,
     }
+    # The file path is how the node uploads the blob. The Photo record is
+    # appended only after that upload is committed.
+    attached = attachment(file, "file")
+    if attached is not None:
+        mutation["file"] = attached
+    inline = attachment(inline_file, "inline file")
+    if inline is not None:
+        mutation["inline_file"] = inline
     revision = client.write([mutation])[0]
     created = {"schema": schema, "key": point_key["hash"], "revision": revision}
     if "range" in point_key:

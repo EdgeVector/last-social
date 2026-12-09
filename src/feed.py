@@ -1,7 +1,7 @@
-"""The local feed: changes, then the records, newest 30.
+"""The local feed: the posts in the store, newest 30.
 
 Order is min(created_at, first_seen_at), then post_id, newest first.
-first_seen_at is when this device first saw the post in the changes feed.
+first_seen_at is when this device first saw the post.
 A created_at in the future does not sort ahead of that moment.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from albums import feed_thumbnails
 from errors import AppError
 from schemas import FEED_LIMIT, POST
 from seen import load, remember, save
@@ -37,40 +38,24 @@ def key_id(key):
 
 
 def collect_changes(client, database, database_id):
-    """Live post ids from the local changes feed. A gap rebuilds from key pages."""
+    """Post ids from the store, plus the changes-feed id for this device.
+
+    The changes list is numbered on this device's author stream. A restore
+    starts a new stream, so that list does not contain posts the snapshot
+    already held. A later write on the new stream still leaves those posts
+    out. The posts in the feed are the key pages. The feed id is remembered
+    so a replaced database is noticed.
+    """
     saved = load(client, database_id)
-    after = 0
-    feed_id = None
-    live = {}
-    pages = 0
-    while pages < 1000:
-        pages += 1
-        page = client.changes(database, after=after, schemas=[POST])
-        page_id = page.get("id")
-        if page.get("gap") is True or (feed_id is not None and page_id != feed_id):
-            return saved, page_id, rebuild_keys(client, database)
-        if feed_id is None and saved.get("id") not in (None, page_id):
-            return saved, page_id, rebuild_keys(client, database)
-        feed_id = page_id
-        changes = page.get("changes")
-        if not isinstance(changes, list):
-            raise AppError("LastDB returned a changes page with no entries")
-        for change in changes:
-            if not isinstance(change, dict) or change.get("schema") != POST:
-                continue
-            live[key_id(change.get("key"))] = change.get("deleted") is not True
-        through = page.get("through")
-        head = page.get("head")
-        if not isinstance(through, int) or not isinstance(head, int):
-            raise AppError("LastDB returned a changes page with no position")
-        if not changes or through >= head:
-            break
-        if through <= after:
-            raise AppError("the changes feed did not advance")
-        after = through
-    else:
-        raise AppError("the changes feed did not reach its head")
-    return saved, feed_id, [post_id for post_id, present in live.items() if present]
+    page = client.changes(database, after=0, schemas=[POST])
+    if not isinstance(page, dict):
+        raise AppError("LastDB returned a changes page with no entries")
+    page_id = page.get("id")
+    if not isinstance(page_id, str) or not page_id:
+        raise AppError("LastDB returned a changes page with no id")
+    if not isinstance(page.get("head"), int) or not isinstance(page.get("through"), int):
+        raise AppError("LastDB returned a changes page with no position")
+    return saved, page_id, rebuild_keys(client, database)
 
 
 def rebuild_keys(client, database):
@@ -115,7 +100,18 @@ def sort_at(created_at, first_seen_at):
     return min(parse_time(created_at), parse_time(first_seen_at))
 
 
-def load_feed(client, database, *, limit=FEED_LIMIT):
+def page_of(posts, cursor, limit):
+    if cursor:
+        index = next((i for i, post in enumerate(posts) if post["post_id"] == cursor), None)
+        if index is None:
+            raise AppError("that feed cursor is not a post on this device")
+        posts = posts[index + 1:]
+    page = posts[:limit]
+    next_cursor = page[-1]["post_id"] if len(posts) > limit else None
+    return page, next_cursor
+
+
+def load_feed(client, database, *, cursor=None, limit=FEED_LIMIT):
     database_id = client.database_id(database)
     saved, feed_id, post_ids = collect_changes(client, database_id, database_id)
     seen = remember(saved, post_ids)
@@ -127,14 +123,23 @@ def load_feed(client, database, *, limit=FEED_LIMIT):
         first_seen_at = seen.get(post_id)
         if not isinstance(created_at, str) or not isinstance(first_seen_at, str):
             continue
-        posts.append({
+        kind = record.get("kind") or ""
+        album_id = record.get("album_id") or ""
+        post = {
             "post_id": post_id,
             "title": record.get("title") or "",
             "body": record.get("body") or "",
-            "kind": record.get("kind") or "",
+            "kind": kind,
+            "album_id": album_id,
             "created_at": created_at,
             "first_seen_at": first_seen_at,
             "sort_at": sort_at(created_at, first_seen_at).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        })
+            "thumbnails": [],
+        }
+        posts.append(post)
     posts.sort(key=lambda post: (post["sort_at"], post["post_id"]), reverse=True)
-    return {"posts": posts[:limit]}
+    page, next_cursor = page_of(posts, cursor, limit)
+    for post in page:
+        if post["kind"] == "album" and post["album_id"]:
+            post["thumbnails"] = feed_thumbnails(client, database_id, post["album_id"])
+    return {"posts": page, "next_cursor": next_cursor}

@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import socket
 
 from errors import AppError
@@ -133,3 +134,11 @@ class Client:
         if named:
             return named
         raise AppError(f"no database named {selector}")
+
+    def node_public_key(self):
+        """This node's public key, from the databases list on the app socket."""
+        body = self.call("POST", "/v1/x/databases", {"action": "list"}, expect_ok=False)
+        key = body.get("recipient_public_key")
+        if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{64}", key) is None:
+            raise AppError("LastDB did not return this node's public key")
+        return key

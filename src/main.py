@@ -22,6 +22,10 @@ def emit(result, as_json, stream):
             print(f"{post['post_id']}  {post['sort_at']}  {title}")
             if post["body"]:
                 print(f"  {post['body']}")
+            for thumb in post.get("thumbnails") or []:
+                print(f"  thumb {thumb['position']} {thumb['photo_id']} {thumb['sha256']} {thumb['size']}")
+        if result.get("next_cursor"):
+            print(f"next: {result['next_cursor']}")
         return
     if isinstance(result, dict):
         for key, value in result.items():

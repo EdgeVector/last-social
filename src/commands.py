@@ -1,5 +1,6 @@
 """Run one Last Social command."""
 
+from albums import create_album, open_photo
 from errors import AppError
 from feed import load_feed
 from posts import create_post
@@ -31,9 +32,14 @@ def dispatch(client, args):
         return check(client)
     database = database_name(args.db)
     if args.noun == "post":
-        return create_post(client, database, args.body, title=args.title, kind=args.kind)
+        return create_post(
+            client, database, args.body, title=args.title, kind=args.kind, body_file=args.body_file)
+    if args.noun == "album":
+        return create_album(client, database, args.title, args.photos, description=args.description)
+    if args.noun == "photo":
+        return open_photo(client, database, args.photo_id, out=args.out)
     if args.noun == "feed":
-        return load_feed(client, database)
+        return load_feed(client, database, cursor=args.cursor)
     if args.noun == "show":
         return read_record(client, database, args.schema, args.key, args.range)
     if args.noun == "record":
