@@ -20,7 +20,7 @@ the seven social schemas on the app socket.
 
 ## Schemas
 
-People installs these seven schemas in namespace `social`:
+People installs these seven schemas in namespace `social`. The manifest lists the same definitions so the install grant pins them. The names stay `social/*`. Last Social does not own that namespace, and it does not publish a registry entry.
 
 | Schema | What a record is |
 | --- | --- |
@@ -48,10 +48,10 @@ From this checkout:
 
 ```sh
 lastdb dev up
-lastdb dev install owner /path/to/people
+lastdb dev exec owner -- lastdb app install --from-checkout /path/to/people --accept-install
 lastdb dev exec owner -- python3 -B /path/to/people/src/people \
   --json db create family --setup last-social-v1
-lastdb dev install owner .
+lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
 lastdb dev exec owner -- lastdb --db family app run last-social \
   last-social post create --db family --title "Hello" --body "A family post."
 lastdb dev exec owner -- lastdb --db family app run last-social \
@@ -60,21 +60,14 @@ lastdb dev exec owner -- lastdb --db family app run last-social \
 
 People 1.2.0 or a later 1.x release that still ships `last-social-v1` is the
 setup source. Creating the database runs on the owner socket, which is what
-`lastdb dev exec owner` provides. Last Social is installed after those schemas
-exist.
+`lastdb dev exec owner` provides. `--accept-install` is the owner's consent
+for that install, including read and write of the social schemas. It does not
+skip signature checks on a registry release. `lastdb dev install owner .` is
+the shorter local grant registration; `lastdb app run` starts from the managed
+checkout install above.
 
 `lastdb dev up` starts a loopback relay and an owner node. No cloud account is
-required. `lastdb dev install` is the local install. Owner consent for the
-social schemas is the install itself. To exercise the managed installer
-instead, from the running session:
-
-```sh
-lastdb dev exec owner -- lastdb app install people --channel stable --accept-install
-lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
-```
-
-`--accept-install` is the owner's consent. It does not skip signature checks
-on a registry release.
+required.
 
 ### Commands
 

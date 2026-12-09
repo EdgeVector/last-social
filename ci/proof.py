@@ -107,6 +107,15 @@ def dev(*args, timeout=120, secret="", echo=True):
     return run(["lastdb", "dev", *args], timeout=timeout, secret=secret, echo=echo)
 
 
+def install_checkout(directory):
+    """Install a local checkout. --accept-install is the owner's consent."""
+    dev(
+        "exec", "owner", "--",
+        "lastdb", "app", "install", "--from-checkout", str(directory), "--accept-install",
+        timeout=180,
+    )
+
+
 def app_json(*args, secret=""):
     result = dev(
         "exec", "owner", "--",
@@ -231,7 +240,10 @@ def prove_node():
     people = clone_people()
     try:
         dev("up", timeout=180)
-        dev("install", "owner", str(people), timeout=180)
+        # A managed checkout install, with owner consent. dev-install registers a
+        # grant and does not leave the receipt `lastdb app run` starts from.
+        # People is installed first so the people ^1.2.0 dependency is present.
+        install_checkout(people)
         created = dev(
             "exec", "owner", "--",
             "python3", "-B", str(people / "src" / "people"),
@@ -244,7 +256,7 @@ def prove_node():
         require(isinstance(database, str) and HEX64.fullmatch(database), "the family database id is not 64 hex")
         require(set(body.get("definitions") or {}) == set(SCHEMAS), "the family database is missing a social schema")
         print(f"family database created with {len(SCHEMAS)} schemas", flush=True)
-        dev("install", "owner", str(ROOT), timeout=180)
+        install_checkout(ROOT)
         secret = node_key()
         write_and_read(records(database, secret), secret)
         prove_feed(secret)
@@ -266,7 +278,8 @@ def compile_sources():
     require(manifest["access"]["write"] == list(SCHEMAS), "access.write is not the seven social schemas")
     require(manifest["access"]["extensions"] == ["databases", "changes"], "extensions are not databases and changes")
     require("mailbox" not in manifest_text, "the manifest names the mailbox")
-    require("schemas" not in manifest, "last-social must not declare the social schemas")
+    declared = [item.get("name") for item in manifest.get("schemas") or []]
+    require(declared == list(SCHEMAS), "schemas must list the seven social definitions and nothing else")
     workflow = (ROOT / ".github" / "workflows" / "proof.yml").read_text(encoding="utf-8")
     require(re.search(r"(?m)^  pull_request:\s*$", workflow) is not None, "the workflow must run on pull_request")
     require("pull_request_target" not in workflow, "the workflow must not use pull_request_target")
