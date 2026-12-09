@@ -129,11 +129,33 @@ def app_json(*args, secret=""):
         raise ProofError("the app did not print JSON") from error
 
 
+def owner_home():
+    """The session owner's identity home. share contact will not infer it."""
+    result = dev("status", "--json", timeout=30, echo=False)
+    try:
+        body = json.loads(result.stdout)
+    except ValueError as error:
+        raise ProofError("lastdb dev status did not print JSON") from error
+    nodes = body.get("nodes") if isinstance(body, dict) else None
+    home = None
+    if isinstance(nodes, list):
+        for row in nodes:
+            if isinstance(row, dict) and row.get("name") == "owner":
+                home = row.get("home")
+                break
+    path = Path(home) if isinstance(home, str) else None
+    require(path is not None and path.is_absolute(), "the owner identity home is not an absolute path")
+    return str(path)
+
+
 def node_key():
     descriptor, path = tempfile.mkstemp(prefix="last-social-contact-", dir="/tmp")
     os.close(descriptor)
     try:
-        result = dev("exec", "owner", "--", "lastdb", "share", "contact", "--out", path, timeout=30, echo=False)
+        result = dev(
+            "exec", "owner", "--",
+            "lastdb", "--data-dir", owner_home(), "share", "contact", "--out", path,
+            timeout=30, echo=False)
     finally:
         os.unlink(path)
     try:
