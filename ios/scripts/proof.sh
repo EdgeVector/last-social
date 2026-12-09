@@ -82,10 +82,14 @@ run_one() {
     echo "the core printed a recovery phrase; that line is not copied"
     exit 1
   fi
-  local data
-  data=$(xcrun simctl get_app_container "$udid" com.edgevector.lastsocial data)
-  local file="$data/Library/Application Support/LastSocial/proof-result.json"
-  if [[ ! -f "$file" ]]; then
+  # The simulator is shut down again when xcodebuild returns. The container
+  # files are still on disk; simctl will not look them up in that state.
+  local root="$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Containers/Data/Application"
+  local file=""
+  if [[ -d "$root" ]]; then
+    file=$(find "$root" -name proof-result.json -path '*/LastSocial/proof-result.json' -print -quit)
+  fi
+  if [[ -z "$file" ]]; then
     echo "simulator $label did not write a proof result"
     exit 1
   fi
@@ -94,6 +98,7 @@ run_one() {
 }
 
 run_one 1 "$UDID1"
+xcrun simctl shutdown "$UDID1" || true
 run_one 2 "$UDID2"
 
 python3 - "$BUILD/proof-1.json" "$BUILD/proof-2.json" << 'PY'
