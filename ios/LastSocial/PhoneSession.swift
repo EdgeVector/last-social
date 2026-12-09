@@ -2,6 +2,11 @@ import CryptoKit
 import Darwin
 import Foundation
 
+private final class CoreStackBox<T>: @unchecked Sendable {
+    var result: Result<T, Error>?
+    var done = false
+}
+
 struct PhoneError: Error, LocalizedError, Sendable {
     var message: String
     var errorDescription: String? { message }
@@ -543,11 +548,7 @@ final class PhoneSession: @unchecked Sendable {
     /// answering, so xcodebuild treats the still-running restore as a crash.
     /// The main thread keeps its run loop alive until the core thread finishes.
     private static func onCoreStack<T>(_ work: @escaping () throws -> T) throws -> T {
-        final class Slot: @unchecked Sendable {
-            var result: Result<T, Error>?
-            var done = false
-        }
-        let slot = Slot()
+        let slot = CoreStackBox<T>()
         let finished = DispatchSemaphore(value: 0)
         let thread = Thread {
             slot.result = Result(catching: work)
