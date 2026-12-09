@@ -384,8 +384,11 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.edgevector.lastsocial.tests;
 				PRODUCT_NAME = LastSocialTests;
 				SDKROOT = iphoneos;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/build/swift";
 				SUPPORTED_PLATFORMS = iphonesimulator;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
+				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/build/swift";
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LastSocial.app/LastSocial";
 				VALIDATE_PRODUCT = NO;
@@ -409,8 +412,11 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.edgevector.lastsocial.tests;
 				PRODUCT_NAME = LastSocialTests;
 				SDKROOT = iphoneos;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/build/swift";
 				SUPPORTED_PLATFORMS = iphonesimulator;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
+				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/build/swift";
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LastSocial.app/LastSocial";
 				VALIDATE_PRODUCT = NO;
