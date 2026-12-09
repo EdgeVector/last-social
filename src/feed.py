@@ -36,9 +36,9 @@ def key_id(key):
     return digest
 
 
-def collect_changes(client, database):
+def collect_changes(client, database, database_id):
     """Live post ids from the local changes feed. A gap rebuilds from key pages."""
-    saved = load(client)
+    saved = load(client, database_id)
     after = 0
     feed_id = None
     live = {}
@@ -46,9 +46,12 @@ def collect_changes(client, database):
     while pages < 1000:
         pages += 1
         page = client.changes(database, after=after, schemas=[POST])
-        if page.get("gap") is True or (feed_id is not None and page.get("id") != feed_id):
-            return saved, page.get("id"), rebuild_keys(client, database)
-        feed_id = page.get("id")
+        page_id = page.get("id")
+        if page.get("gap") is True or (feed_id is not None and page_id != feed_id):
+            return saved, page_id, rebuild_keys(client, database)
+        if feed_id is None and saved.get("id") not in (None, page_id):
+            return saved, page_id, rebuild_keys(client, database)
+        feed_id = page_id
         changes = page.get("changes")
         if not isinstance(changes, list):
             raise AppError("LastDB returned a changes page with no entries")
@@ -113,12 +116,13 @@ def sort_at(created_at, first_seen_at):
 
 
 def load_feed(client, database, *, limit=FEED_LIMIT):
-    saved, feed_id, post_ids = collect_changes(client, database)
+    database_id = client.database_id(database)
+    saved, feed_id, post_ids = collect_changes(client, database_id, database_id)
     seen = remember(saved, post_ids)
     if seen != saved["posts"] or saved.get("id") != feed_id:
-        save(client, feed_id, seen)
+        save(client, database_id, feed_id, seen)
     posts = []
-    for post_id, record in read_posts(client, database, post_ids):
+    for post_id, record in read_posts(client, database_id, post_ids):
         created_at = record.get("created_at")
         first_seen_at = seen.get(post_id)
         if not isinstance(created_at, str) or not isinstance(first_seen_at, str):

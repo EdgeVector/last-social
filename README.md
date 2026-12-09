@@ -82,7 +82,7 @@ last-social post create --db family --body "A family post." [--title "Hello"] [-
 records (`POST /v1/read`). Order is `min(created_at, first_seen_at)`, newest
 first, at most 30. `first_seen_at` is when this device first saw the post.
 The changes feed has no timestamp, so the app stores that moment in its own
-data directory. A tie breaks by `post_id` descending. A `created_at` in the
+data directory, under the database id. A tie breaks by `post_id` descending. A `created_at` in the
 future does not sort ahead of the moment this device saw the post.
 
 ```sh

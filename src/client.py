@@ -112,3 +112,24 @@ class Client:
     def changes(self, database, *, after, schemas, limit=500):
         body = {"after": after, "limit": limit, "schemas": list(schemas), "database": database}
         return self.call("POST", "/v1/x/changes", body, expect_ok=False)
+
+    def database_id(self, selector):
+        """The stable id of a database named or already identified by `selector`."""
+        body = self.call("POST", "/v1/x/databases", {"action": "list"}, expect_ok=False)
+        rows = body.get("databases")
+        if not isinstance(rows, list):
+            raise AppError("LastDB did not list databases")
+        named = None
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            ident = row.get("id")
+            if not isinstance(ident, str) or not ident:
+                continue
+            if ident == selector:
+                return ident
+            if row.get("name") == selector:
+                named = ident
+        if named:
+            return named
+        raise AppError(f"no database named {selector}")

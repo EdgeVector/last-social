@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -232,11 +233,24 @@ def prove_feed(secret):
     print("feed newest first: " + " ".join(ids), flush=True)
 
 
+def link_launcher():
+    """The managed installer starts restricted apps from ~/.local/bin/lastdb."""
+    target = shutil.which("lastdb")
+    require(bool(target), "lastdb is not on PATH")
+    destination = Path.home() / ".local" / "bin" / "lastdb"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink() or destination.exists():
+        destination.unlink()
+    destination.symlink_to(target)
+    print(f"+ ln -s {target} {destination}", flush=True)
+
+
 def prove_node():
     os.environ.setdefault("XDG_STATE_HOME", "/tmp/lastdb-state")
     os.environ.setdefault("PYTHONPYCACHEPREFIX", "/tmp/pycache")
     # Session directories must be private. A looser umask makes dev up refuse them.
     os.umask(0o077)
+    link_launcher()
     people = clone_people()
     try:
         dev("up", timeout=180)

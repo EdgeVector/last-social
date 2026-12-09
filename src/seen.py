@@ -1,4 +1,9 @@
-"""When this device first saw each post, for the local feed order."""
+"""When this device first saw each post, for one database's local feed.
+
+Observations are stored by database id. Two databases can use the same post
+key, and a shared map would clamp the second database to the first one's
+observation time. The changes feed id stays inside that database's entry.
+"""
 
 from __future__ import annotations
 
@@ -19,19 +24,39 @@ def store_path(client):
     return client.data / "feed-seen.json"
 
 
-def load(client):
+def empty():
+    return {"id": None, "posts": {}}
+
+
+def load_all(client):
     path = store_path(client)
     if not path.exists():
-        return {"id": None, "posts": {}}
+        return {}
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise AppError(f"could not read the local feed state ({error})") from error
-    posts = body.get("posts") if isinstance(body, dict) else None
-    if not isinstance(posts, dict):
-        raise AppError("the local feed state is not a post map")
-    return {"id": body.get("id"), "posts": {key: value for key, value in posts.items()
-                                             if isinstance(key, str) and isinstance(value, str)}}
+    databases = body.get("databases") if isinstance(body, dict) else None
+    if not isinstance(databases, dict):
+        return {}
+    loaded = {}
+    for database_id, entry in databases.items():
+        if not isinstance(database_id, str) or not database_id or not isinstance(entry, dict):
+            continue
+        posts = entry.get("posts")
+        if not isinstance(posts, dict):
+            continue
+        feed_id = entry.get("id")
+        loaded[database_id] = {
+            "id": feed_id if isinstance(feed_id, str) else None,
+            "posts": {key: value for key, value in posts.items()
+                      if isinstance(key, str) and isinstance(value, str)},
+        }
+    return loaded
+
+
+def load(client, database_id):
+    return load_all(client).get(database_id, empty())
 
 
 def remember(saved, post_ids):
@@ -43,10 +68,12 @@ def remember(saved, post_ids):
     return posts
 
 
-def save(client, feed_id, posts):
+def save(client, database_id, feed_id, posts):
     path = store_path(client)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps({"id": feed_id, "posts": posts}, sort_keys=True, separators=(",", ":")).encode()
+    stored = load_all(client)
+    stored[database_id] = {"id": feed_id if isinstance(feed_id, str) else None, "posts": posts}
+    payload = json.dumps({"databases": stored}, sort_keys=True, separators=(",", ":")).encode()
     descriptor, temporary = tempfile.mkstemp(prefix="feed-seen.", dir=path.parent)
     try:
         os.write(descriptor, payload)
