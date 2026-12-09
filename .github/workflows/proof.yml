@@ -1,0 +1,57 @@
+name: Proof
+
+# Last Social on a released stable LastDB. The node proof runs on macOS because
+# the release is Apple silicon only. Ubuntu checks the manifest and sources.
+# Trigger on a pull request, so a fork cannot read credentials.
+# This workflow names none.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('proof-pr-{0}', github.event.pull_request.number) || format('proof-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  XDG_STATE_HOME: /tmp/lastdb-state
+  PYTHONPYCACHEPREFIX: /tmp/pycache
+
+jobs:
+  static:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Check the manifest and sources
+        run: python3 -B ci/proof.py --static
+
+  proof:
+    name: Family database on LastDB stable
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the released stable LastDB
+        uses: EdgeVector/.github/lastdb-node@fd4ca1be458f27c5224464f64fdba285c461786b
+        with:
+          channel: stable
+          start: "false"
+      - name: Write one record of each social schema and read the feed
+        run: python3 -B ci/proof.py
