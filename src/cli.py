@@ -19,13 +19,30 @@ def parser():
     post = nouns.add_parser("post", help="Posts").add_subparsers(dest="verb", required=True, metavar="VERB")
     create = post.add_parser("create", parents=[shared], help="Create one post")
     create.add_argument("--db", required=True, help="Database name or id, for example family")
-    create.add_argument("--body", required=True, help="Post text")
+    body = create.add_mutually_exclusive_group(required=True)
+    body.add_argument("--body", help="Post text")
+    body.add_argument("--body-file", help="UTF-8 file of post text, at most 32 KiB")
     create.add_argument("--title", help="Optional title")
     create.add_argument("--kind", default="text", choices=("text", "photos", "album"),
                         help="Post kind. Default: text")
 
-    feed = nouns.add_parser("feed", parents=[shared], help="Local feed, newest 30 posts")
+    album = nouns.add_parser("album", help="Albums").add_subparsers(dest="verb", required=True, metavar="VERB")
+    album_create = album.add_parser("create", parents=[shared], help="Create an album, its photos, and a post")
+    album_create.add_argument("--db", required=True, help="Database name or id, for example family")
+    album_create.add_argument("--title", required=True, help="Album title")
+    album_create.add_argument("--description", default="", help="Album description")
+    album_create.add_argument("--photo", action="append", required=True, dest="photos",
+                              help="Path of an original photo. Repeat for each photo")
+
+    photo = nouns.add_parser("photo", help="Photos").add_subparsers(dest="verb", required=True, metavar="VERB")
+    photo_open = photo.add_parser("open", parents=[shared], help="Copy an original photo from this device")
+    photo_open.add_argument("photo_id", help="SHA-256 of the original bytes")
+    photo_open.add_argument("--db", required=True, help="Database name or id, for example family")
+    photo_open.add_argument("--out", help="Where to write the original bytes")
+
+    feed = nouns.add_parser("feed", parents=[shared], help="Local feed, 30 posts per page")
     feed.add_argument("--db", required=True, help="Database name or id, for example family")
+    feed.add_argument("--cursor", help="Post id of the last post on the previous page")
 
     show = nouns.add_parser("show", parents=[shared], help="Read one record by schema and key")
     show.add_argument("schema", help="social/Post or Post. One of: " + ", ".join(SCHEMAS))

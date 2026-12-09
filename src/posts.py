@@ -1,17 +1,21 @@
 """Create one social/Post.
 
-M1 adds --body-file on this command. The file is read here, and album posts
-are built in albums.py. This milestone accepts the body on the command line.
+`--body` is the text. `--body-file` reads the same text from a UTF-8 file, for
+a post that does not belong on the command line. Album posts are built in
+albums.py.
 """
 
 from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 from errors import AppError
 from records import create_record
 from schemas import POST, POST_KINDS
+
+BODY_LIMIT = 32 * 1024
 
 
 def now():
@@ -29,18 +33,33 @@ def uuid7():
     return f"{text[:8]}-{text[8:12]}-{text[12:16]}-{text[16:20]}-{text[20:]}"
 
 
-def create_post(client, database, body, title=None, kind="text", body_file=None):
-    """Write one text, photos, or album post.
-
-    `body_file` is the M1 path. This milestone refuses it so the command line
-    stays the body string.
-    """
+def read_body(body, body_file):
+    if body is not None and body_file is not None:
+        raise AppError("pass --body or --body-file, not both")
     if body_file is not None:
-        raise AppError("post create --body-file arrives in M1")
+        path = Path(body_file)
+        try:
+            size = path.stat().st_size
+        except OSError as error:
+            raise AppError(f"could not read {body_file} ({error})") from error
+        if size > BODY_LIMIT:
+            raise AppError("a post body is at most 32 KiB")
+        try:
+            body = path.read_text(encoding="utf-8")
+        except OSError as error:
+            raise AppError(f"could not read {body_file} ({error})") from error
+        except UnicodeError as error:
+            raise AppError("a post body file is UTF-8") from error
     if not isinstance(body, str) or not body.strip():
-        raise AppError("a post needs --body")
-    if len(body) > 32 * 1024:
+        raise AppError("a post needs --body or --body-file")
+    if len(body) > BODY_LIMIT:
         raise AppError("a post body is at most 32 KiB")
+    return body
+
+
+def create_post(client, database, body, title=None, kind="text", body_file=None):
+    """Write one text, photos, or album post."""
+    body = read_body(body, body_file)
     if kind not in POST_KINDS:
         raise AppError("kind is text, photos, or album")
     if title is None:

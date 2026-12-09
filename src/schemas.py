@@ -18,8 +18,11 @@ HASH_RANGE = frozenset({
     "social/Comment",
     "social/Reaction",
 })
+ALBUM = "social/Album"
+ALBUM_ITEM = "social/AlbumItem"
+PHOTO = "social/Photo"
 POST = "social/Post"
 POST_KINDS = frozenset({"text", "photos", "album"})
-# Newest posts on one local feed page. M1 adds a cursor on top of this bound.
+# One local feed page. `feed --cursor` starts after the last post of the previous page.
 FEED_LIMIT = 30
 NAMESPACE = "social/"

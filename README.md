@@ -7,8 +7,9 @@ people you choose. The Family database and its `social/*` schemas come from
 Last Social is a cross-namespace consumer of that data. It does not declare the
 schemas, and it does not publish them.
 
-This repository is the M0-C skeleton: a Python command that reads and writes
-the seven social schemas on the app socket.
+This repository is the M1 Family database: a Python command that reads and
+writes the seven social schemas on the app socket, including long posts,
+albums, and thumbnails.
 
 ## Principles
 
@@ -38,11 +39,12 @@ in this version.
 
 ## Run it locally
 
-Use a released LastDB on an Apple silicon Mac, and Python 3. Released LastDB
-builds are Apple silicon only ([lastdb #1985](https://github.com/EdgeVector/lastdb/issues/1985)).
-The command itself is Python and uses the app socket, so the same steps apply
-on Linux once a node is available. This repo's CI runs the node proof on macOS
-and checks the sources on Ubuntu.
+Use a released LastDB and Python 3. Album thumbnails need
+[Pillow](https://pypi.org/project/Pillow/) (`pip install pillow`). The published
+LastDB binary is Apple silicon only
+([lastdb #1985](https://github.com/EdgeVector/lastdb/issues/1985)). This repo's
+CI checks the sources on Ubuntu and runs the node proof on Ubuntu against the
+source commit named by that stable release.
 
 From this checkout:
 
@@ -72,21 +74,48 @@ required.
 ### Commands
 
 `post create` writes one `social/Post`. The hash is a UUID v7. `--kind`
-defaults to `text`.
+defaults to `text`. `--body-file` reads a UTF-8 file of at most 32 KiB.
 
 ```sh
 last-social post create --db family --body "A family post." [--title "Hello"] [--kind text]
+last-social post create --db family --body-file LONG.txt
 ```
 
-`feed` reads the local changes feed (`POST /v1/x/changes`), then the post
-records (`POST /v1/read`). Order is `min(created_at, first_seen_at)`, newest
-first, at most 30. `first_seen_at` is when this device first saw the post.
-The changes feed has no timestamp, so the app stores that moment in its own
-data directory, under the database id. A tie breaks by `post_id` descending. A `created_at` in the
-future does not sort ahead of the moment this device saw the post.
+`album create` writes one photo per `--photo`, then the album, its items, and
+a post of kind `album` whose `album_id` is that post's id. The Photo key is
+the SHA-256 of the original bytes. A JPEG thumbnail of at most 64 KiB, with
+GPS and other EXIF left out, is stored in `inline_file`. The original is
+attached as the record file, so the node uploads that blob before it appends
+the Photo record. The original file must sit outside the LastDB home.
+
+```sh
+last-social album create --db family --title "Porch" --photo P1.jpg --photo P2.jpg --photo P3.jpg
+```
+
+`photo open` reads the original from `file.local` and checks the bytes against
+the Photo key. When this device has no local file, the command reports
+`no app path for a cloud-only file`. Fetching a cloud-only original is a later
+milestone.
+
+```sh
+last-social photo open PHOTO_ID --db family [--out original.jpg]
+```
+
+`feed` lists post keys and reads those records (`POST /v1/read`). It also
+reads the local changes feed (`POST /v1/x/changes`) for this device's feed id.
+That list is numbered on this device's author stream. A restore starts a new
+stream, so the list does not contain posts the snapshot already held. Order
+is `min(created_at, first_seen_at)`, newest first, 30 posts per page.
+`--cursor` is the last post id of the previous page. An album post includes
+its thumbnails from `inline_file.data`, in album order. `first_seen_at` is
+when this device first saw the post. The changes feed has no timestamp, so
+the app stores that moment in its own data directory, under the database id.
+A tie breaks by `post_id` descending. A `created_at` in the future does not
+sort ahead of the moment this device saw the post.
 
 ```sh
 last-social feed --db family
+last-social feed --db family --cursor POST_ID
 ```
 
 `show` reads one record. Album items, comments, and reactions take `--range`.
@@ -97,7 +126,7 @@ last-social show social/Reaction "social/Post:POST_ID" RANGE --db family --range
 ```
 
 `record create` writes one record of any of the seven schemas. Album and photo
-commands arrive in M1 and will use this writer.
+commands use the same writer and add the file attachments.
 
 ```sh
 last-social record create social/Album --db family --key album-family --record '{"title":"Family",...}'
@@ -118,16 +147,16 @@ uses the shared app socket instead. Prefer `app run` with `--db family`.
 
 ## Milestone roadmap
 
-**M0-C, this skeleton.** The command, the manifest, and a CI proof that writes
-one record of each social schema and renders a two-post feed, newest first.
+**M0-C.** The command, the manifest, and a proof that writes one record of each
+social schema and renders a feed, newest first.
 
-**M1. A Mac Family database.** `post create --body-file`. `album create --title --photo P1 --photo P2 --photo P3`:
-the Photo key is the SHA-256 of the original bytes, a JPEG thumbnail of at
-most 64 KiB goes in `inline_file` with GPS removed, and the blob is uploaded
+**M1. A Family database.** `post create --body-file`. `album create` with the
+Photo key as the SHA-256 of the original bytes, a JPEG thumbnail of at most
+64 KiB in `inline_file` with GPS and EXIF left out, and the blob uploaded
 before the Photo record. The command writes the Album, the AlbumItems, and a
-Post of kind `album`. `photo open`. A paginated feed that can show thumbnails.
-A phrase-restore proof on a fresh node. The seams for this are `src/albums.py`
-and the `body_file` argument of `create_post`. They are not commands yet.
+Post of kind `album`. `photo open` uses `file.local`. The feed shows
+thumbnails, 30 posts per page. A phrase-restore proof compares a fresh node
+with the node that wrote the posts.
 
 **Later. An iPhone shard client.** QR pairing, built on LastDB's embedded core
 and `lastdb_ffi`. The phone holds its own shard. It pairs with a device. It
