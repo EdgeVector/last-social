@@ -205,6 +205,7 @@ run_test() {
     -project "$ROOT/ios/LastSocial.xcodeproj" \
     -scheme LastSocial \
     -destination "platform=iOS Simulator,id=$udid" \
+    -destination-timeout 180 \
     -derivedDataPath "$BUILD/DerivedData" \
     -resultBundlePath "$BUILD/result-$label.xcresult" \
     CODE_SIGNING_ALLOWED=NO \
