@@ -100,13 +100,27 @@ def git_env():
     return env
 
 
+def owner_socket(home):
+    """The owner socket of a node home.
+
+    LastDB 0.23.101 and later serve `owner.sock`. Earlier releases serve
+    `folddb.sock`. The proof runs against the current stable release, so it
+    takes whichever socket the daemon created, and `owner.sock` before start.
+    """
+    home = Path(home)
+    for name in ("owner.sock", "folddb.sock"):
+        if (home / name).exists():
+            return home / name
+    return home / "owner.sock"
+
+
 def node_env(home):
     env = os.environ.copy()
     for name in list(env):
         if name.startswith("LASTDB"):
             env.pop(name)
     env["LASTDB_HOME"] = str(home)
-    env["LASTDB_SOCKET_PATH"] = str(Path(home) / "folddb.sock")
+    env["LASTDB_SOCKET_PATH"] = str(owner_socket(home))
     env["PYTHONPYCACHEPREFIX"] = os.environ.get("PYTHONPYCACHEPREFIX", "/tmp/pycache")
     env["XDG_STATE_HOME"] = os.environ.get("XDG_STATE_HOME", "/tmp/lastdb-state")
     return env
@@ -381,7 +395,7 @@ def start_daemon(home, relay):
         os.close(master)
         raise
     os.close(master)
-    socket_path = Path(home) / "folddb.sock"
+    socket_path = owner_socket(home)
     require(socket_path.exists(), "the owner socket was not created")
     health(socket_path)
     return process
@@ -588,7 +602,7 @@ def owner_file(home, database, photo_id, directory):
     """Place one original through the owner socket. This is not an app path."""
     # app-ci-rules-ok: owner file_dir measures the documented gap; the app has no cloud fetch
     route = "/v1/read"
-    status, body = unix_json(home / "folddb.sock", "POST", route, {"reads": [{
+    status, body = unix_json(owner_socket(home), "POST", route, {"reads": [{
         "database": database,
         "schema": "social/Photo",
         "key": {"hash": photo_id},
