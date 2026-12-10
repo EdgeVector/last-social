@@ -1,8 +1,12 @@
 #!/bin/bash
-# Create the two proof simulators and start their boot. A new simulator
-# takes minutes to boot the first time, so CI runs this first and lets the
-# boot overlap the LastDB build. proof.sh waits for each boot with
-# `simctl bootstatus`. The UDIDs go to ios/build/simulators, one per line.
+# Create the proof simulator and start its boot. A new simulator takes
+# minutes to boot and to launch its first app, so CI runs this first and lets
+# that overlap the cache restore. proof.sh waits with `simctl bootstatus`.
+# The UDID goes to ios/build/simulators.
+#
+# One simulator, not two: two iOS simulators booting at once stall the
+# 3-core, 7 GB GitHub macOS runner. The restore runs on a fresh install of
+# the app on the same simulator (uninstall, Keychain reset, install).
 
 set -euo pipefail
 
@@ -36,11 +40,10 @@ print((prefer or phones)[-1]["identifier"])
 echo "runtime $RUNTIME"
 echo "device $DEVICE"
 
-UDID1=$(xcrun simctl create "Last Social 1" "$DEVICE" "$RUNTIME")
-UDID2=$(xcrun simctl create "Last Social 2" "$DEVICE" "$RUNTIME")
-printf '%s\n%s\n' "$UDID1" "$UDID2" >"$BUILD/simulators"
-# `simctl boot` returns once the boot has started. Do not wait here.
-xcrun simctl boot "$UDID1"
-xcrun simctl boot "$UDID2"
-echo "simulator 1 $UDID1"
-echo "simulator 2 $UDID2"
+UDID=$(xcrun simctl create "Last Social" "$DEVICE" "$RUNTIME")
+printf '%s\n' "$UDID" >"$BUILD/simulators"
+xcrun simctl boot "$UDID"
+# The first app launch on a new simulator is slow. Launch Settings now, in
+# the background, so the proof's first test does not pay for it.
+nohup xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null 2>&1 &
+echo "simulator $UDID"

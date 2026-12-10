@@ -168,17 +168,21 @@ device id, and the app marks `log-sync/device-id` excluded from backup. The
 seed stays in the core. Swift sets `LASTDB_SUPPRESS_RECOVERY_PHRASE` before
 open and does not read the identity file.
 
-"Restore on this phone" calls `restoreFromRecoveryPhrase`. A second simulator
-restores Family and Friends over a loopback relay. The feed matches, the
-original's SHA-256 equals the Photo key, and the restored device id is new.
-The phrase is passed between the simulators in a file and is not printed.
+"Restore on this phone" calls `restoreFromRecoveryPhrase`. The proof removes
+the app, resets the simulator Keychain, and installs the app again, so the
+restore starts with no app data. That install restores Family and Friends over
+a loopback relay. The feed matches, the original's SHA-256 equals the Photo
+key, and the restored device id is new. The phrase is passed between the
+installs in a file and is not printed. The proof uses one simulator because two
+booting at once stall the GitHub macOS runner.
 
 The pinned LastDB commit is `ios/LASTDB_SHA`. `ios/scripts/build-xcframework.sh`
 builds `lastdb_ffi` with `--features embedded` for `aarch64-apple-ios-sim`, and
 for `aarch64-apple-ios` when that target links, then generates Swift bindings.
 The app is unsigned. `.github/workflows/ios.yml` runs on a push to `main` and
-on `workflow_dispatch`, and on pull requests to `main`. It caches the cargo
-output by the LastDB pin. QR pairing is part B.
+on `workflow_dispatch`, and on pull requests to `main`. It caches the finished
+FFI outputs by the LastDB pin and the build script, and skips Rust and cargo
+on a hit. QR pairing is part B.
 
 Mailbox invites are a later milestone. People documents that design. This
 version does not ask for the mailbox extension.

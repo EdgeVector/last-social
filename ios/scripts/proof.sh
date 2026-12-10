@@ -1,6 +1,7 @@
 #!/bin/bash
-# Two simulators. Simulator 1 creates a node and posts a photo. Simulator 2
-# restores from the recovery phrase. The phrase is never printed. The only
+# One simulator, two installs of the app. Install 1 creates a node and posts
+# a photo. The app is then removed, the simulator Keychain is reset, and
+# install 2 restores from the recovery phrase. The phrase is never printed. The only
 # copy on disk is removed as soon as the restore has read it. This script
 # uploads nothing: no artifact, no log file, and no result bundle.
 
@@ -254,17 +255,18 @@ if [[ ! -s "$BUILD/simulators" ]]; then
   "$ROOT/ios/scripts/boot-simulators.sh"
 fi
 UDID1=$(sed -n '1p' "$BUILD/simulators")
-UDID2=$(sed -n '2p' "$BUILD/simulators")
+# Install 2 runs on the same simulator. The names stay apart so each step
+# says which install it reads.
+UDID2="$UDID1"
 rm -f "$BUILD/simulators"
-echo "simulator 1 $UDID1"
-echo "simulator 2 $UDID2"
+echo "simulator $UDID1"
 xcrun simctl bootstatus "$UDID1" -b >/dev/null
 
 set_scheme "$RELAY_URL" "" ""
 run_test 1 "$UDID1" testSetupPhone
 copy_tree_file "$UDID1" proof-result.json "$BUILD/proof-1.json"
 copy_tree_file "$UDID1" phrase-handoff "$BUILD/phrase-handoff"
-# The runner copy is the one the second phone will read. Drop simulator 1's file now.
+# The runner copy is the one the second phone will read. Drop install 1's file now.
 shred_phrase_files no "$UDID1"
 DATABASE_IDS=$(python3 - "$BUILD/proof-1.json" << 'PY'
 import json, pathlib, sys
@@ -272,7 +274,7 @@ row = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 family = row.get("family_id") or ""
 friends = row.get("friends_id") or ""
 if not family or not friends:
-    raise SystemExit("simulator 1 did not record database ids")
+    raise SystemExit("install 1 did not record database ids")
 print(f"{family},{friends}")
 PY
 )
@@ -310,10 +312,13 @@ if [[ -z "${PHRASE_PORT:-}" || -z "${PHRASE_PID:-}" ]]; then
   exit 1
 fi
 
-xcrun simctl shutdown "$UDID1" >/dev/null 2>&1 || true
+# A fresh install: the app container, and with it the node home and the
+# device id, goes away with the app. The Keychain is reset as well.
+xcrun simctl terminate "$UDID2" com.edgevector.lastsocial >/dev/null 2>&1 || true
+xcrun simctl uninstall "$UDID2" com.edgevector.lastsocial
+xcrun simctl keychain "$UDID2" reset
 set_scheme "$RELAY_URL" "$PHRASE_PORT" "$DATABASE_IDS"
 find "$BUILD/DerivedData" -name '*.xctestrun' -delete
-xcrun simctl bootstatus "$UDID2" -b >/dev/null
 APP=$(find "$BUILD/DerivedData/Build/Products" -path '*Debug-iphonesimulator/LastSocial.app' -type d -print -quit)
 if [[ -z "$APP" ]]; then
   echo "the simulator app was not built"
@@ -423,9 +428,9 @@ def require(condition, message):
     if not condition:
         raise SystemExit(message)
 
-require(left.get("role") == "setup", "simulator 1 did not set up a phone")
-require(right.get("role") == "restore", "simulator 2 did not restore a phone")
-for name, row in (("simulator 1", left), ("simulator 2", right)):
+require(left.get("role") == "setup", "install 1 did not set up a phone")
+require(right.get("role") == "restore", "install 2 did not restore a phone")
+for name, row in (("install 1", left), ("install 2", right)):
     require(row.get("node_opened") is True, f"{name} did not open a node")
     require(row.get("family_database") is True, f"{name} is missing Family")
     require(row.get("friends_database") is True, f"{name} is missing Friends")
@@ -446,9 +451,9 @@ for name, row in (("simulator 1", left), ("simulator 2", right)):
     require(isinstance(feed, list) and len(feed) == 1, f"{name} feed is not one post")
     require(feed[0].get("post_id") == row.get("post_id"), f"{name} feed post does not match")
 
-require(left.get("phrase_confirmed") is True, "simulator 1 did not confirm the phrase")
-require(left.get("phrase_word_count") == 24, "simulator 1 did not count 24 words")
-require(right.get("phrase_word_count") == 0, "simulator 2 stored a phrase count")
+require(left.get("phrase_confirmed") is True, "install 1 did not confirm the phrase")
+require(left.get("phrase_word_count") == 24, "install 1 did not count 24 words")
+require(right.get("phrase_word_count") == 0, "install 2 stored a phrase count")
 require(left.get("family_id") == right.get("family_id"), "Family did not restore")
 require(left.get("friends_id") == right.get("friends_id"), "Friends did not restore")
 require(left.get("photo_sha256") == right.get("photo_sha256"), "the photo sha256 changed")
@@ -461,8 +466,8 @@ require(left["feed"] == right["feed"], "the feed is not equal")
 require(left["device_id"] != right["device_id"], "the restored phone reused the device id")
 
 photo = left["photo_sha256"]
-print(f"(a) simulator 1 set up a node, confirmed the phrase, created Family and Friends, posted photo {photo}, device {left['device_id']}")
-print(f"(b) simulator 2 restored Family and Friends, the feed is equal, and the original sha256 equals the Photo key {photo}")
+print(f"(a) install 1 set up a node, confirmed the phrase, created Family and Friends, posted photo {photo}, device {left['device_id']}")
+print(f"(b) install 2, after uninstall and a Keychain reset, restored Family and Friends, the feed is equal, and the original sha256 equals the Photo key {photo}")
 print(f"(c) device ids differ: {left['device_id']} and {right['device_id']}")
 print("ios proof: the phrase file was deleted when the restore read it, and it was not printed")
 phrase = ""
