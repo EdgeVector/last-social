@@ -285,10 +285,14 @@ final class PhoneSession: @unchecked Sendable {
         let node = try Self.redacted { try Node.open(dataDir: home.path, relayUrl: relay) }
         self.node = node
         let listed = try Self.redacted { try node.listDatabases() }
-        guard let family = listed.first(where: { $0.name == Self.familyName }) else {
+        // A restore brings each database back by id. The registry name is
+        // local, so it may come back empty: match the restored ids first.
+        guard let family = listed.first(where: { $0.id == ids[0] })
+                ?? listed.first(where: { $0.name == Self.familyName }) else {
             throw PhoneError("the restored phone is missing Family")
         }
-        guard let friends = listed.first(where: { $0.name == Self.friendsName }) else {
+        guard let friends = listed.first(where: { $0.id == ids[1] })
+                ?? listed.first(where: { $0.name == Self.friendsName }) else {
             throw PhoneError("the restored phone is missing Friends")
         }
         let photos = try Self.redacted { try node.listRecords(database: family.id, schema: Self.photoSchema) }
