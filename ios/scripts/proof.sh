@@ -500,7 +500,6 @@ DATA=$(xcrun simctl get_app_container "$UDID2" com.edgevector.lastsocial data)
 mkdir -p "$DATA/Library/Application Support/LastSocial"
 cp "$BUILD/pair-qr-handoff" "$DATA/Library/Application Support/LastSocial/pair-qr-handoff"
 chmod 600 "$DATA/Library/Application Support/LastSocial/pair-qr-handoff"
-shred_phrase_files no "$UDID1"
 printf '%s' "$RELAY_URL" >"$DATA/Library/Application Support/LastSocial/relay-url"
 printf '%s' "$MAILBOX_URL" >"$DATA/Library/Application Support/LastSocial/mailbox-url"
 run_test 3 "$UDID2" testPairedPhone
