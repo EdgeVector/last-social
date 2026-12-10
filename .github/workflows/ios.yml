@@ -40,6 +40,16 @@ jobs:
       # The finished FFI outputs are keyed by the LastDB pin and the build
       # script. A hit skips Rust and cargo. Cargo cannot reuse its own
       # cache for the LastDB crates, because a fresh checkout has new mtimes.
+      # hashFiles walks the workspace and timed out while the simulators
+      # booted, so the keys come from two named files.
+      - name: Cache keys
+        id: keys
+        run: |
+          set -euo pipefail
+          pin=$(tr -d '[:space:]' < ios/LASTDB_SHA)
+          script=$(shasum -a 256 ios/scripts/build-xcframework.sh | cut -c1-16)
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+          echo "outputs=$pin-$script" >> "$GITHUB_OUTPUT"
       - name: Restore the FFI outputs
         id: outputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -50,7 +60,7 @@ jobs:
             ios/build/LastDBFFI.xcframework
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
-          key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('ios/LASTDB_SHA', 'ios/scripts/build-xcframework.sh') }}
+          key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
@@ -73,7 +83,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ios/build/target
-          key: ios-lastdb-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('ios/LASTDB_SHA') }}
+          key: ios-lastdb-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.pin }}
       - name: Build the XCFramework
         if: steps.outputs.outputs.cache-hit != 'true'
         env:
