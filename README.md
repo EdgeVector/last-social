@@ -158,9 +158,31 @@ Post of kind `album`. `photo open` uses `file.local`. The feed shows
 thumbnails, 30 posts per page. A phrase-restore proof compares a fresh node
 with the node that wrote the posts.
 
-**Later. An iPhone shard client.** QR pairing, built on LastDB's embedded core
-and `lastdb_ffi`. The phone holds its own shard. It pairs with a device. It
-does not log into an account.
+**M2, part A. An iPhone app on the simulator.** `ios/` is a SwiftUI app. "Set
+up on this phone" opens a new in-process node through `lastdb_ffi`. It shows
+the recovery phrase, confirms it, and creates Family and Friends from the
+`last-social-v1` setup document in the app. It then posts one synthetic JPEG
+through `putRecord`, with the SHA-256 of the original as the Photo key and a
+thumbnail of at most 64 KiB with GPS and EXIF left out. `deviceId` mints the
+device id, and the app marks `log-sync/device-id` excluded from backup. The
+seed stays in the core. Swift sets `LASTDB_SUPPRESS_RECOVERY_PHRASE` before
+open and does not read the identity file.
+
+"Restore on this phone" calls `restoreFromRecoveryPhrase`. The proof removes
+the app, resets the simulator Keychain, and installs the app again, so the
+restore starts with no app data. That install restores Family and Friends over
+a loopback relay. The feed matches, the original's SHA-256 equals the Photo
+key, and the restored device id is new. The phrase is passed between the
+installs in a file and is not printed. The proof uses one simulator because two
+booting at once stall the GitHub macOS runner.
+
+The pinned LastDB commit is `ios/LASTDB_SHA`. `ios/scripts/build-xcframework.sh`
+builds `lastdb_ffi` with `--features embedded` for `aarch64-apple-ios-sim`, and
+for `aarch64-apple-ios` when that target links, then generates Swift bindings.
+The app is unsigned. `.github/workflows/ios.yml` runs on a push to `main` and
+on `workflow_dispatch`, and on pull requests to `main`. It caches the finished
+FFI outputs by the LastDB pin and the build script, and skips Rust and cargo
+on a hit. QR pairing is part B.
 
 Mailbox invites are a later milestone. People documents that design. This
 version does not ask for the mailbox extension.
