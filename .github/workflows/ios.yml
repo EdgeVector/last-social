@@ -33,6 +33,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # A new simulator boots slowly the first time. Start both boots now so
+      # they run while the LastDB build restores and links.
+      - name: Start the simulators
+        run: ios/scripts/boot-simulators.sh
       - name: Install Rust
         run: |
           set -euo pipefail

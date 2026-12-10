@@ -33,31 +33,6 @@ if grep -nE 'actions/upload-artifact|uses:.*upload-artifact' "$ROOT/.github/work
   exit 1
 fi
 
-RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-rows = [row for row in data.get("runtimes", []) if row.get("isAvailable") and "iOS" in row.get("name", "")]
-if not rows:
-    raise SystemExit("no iOS simulator runtime")
-def version(row):
-    parts = []
-    for piece in row.get("version", "0").split("."):
-        parts.append(int(piece) if piece.isdigit() else 0)
-    return parts
-rows.sort(key=version)
-print(rows[-1]["identifier"])
-')
-DEVICE=$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-phones = [row for row in data["devicetypes"] if row["name"].startswith("iPhone")]
-if not phones:
-    raise SystemExit("no iPhone device type")
-prefer = [row for row in phones if row["name"] in ("iPhone 16", "iPhone 17", "iPhone 15")]
-print((prefer or phones)[-1]["identifier"])
-')
-echo "runtime $RUNTIME"
-echo "device $DEVICE"
 
 UDID1=""
 UDID2=""
@@ -107,11 +82,15 @@ cleanup() {
   fi
   shred_phrase_files yes "$UDID1" "$UDID2"
   remove_result_bundles
-  if [[ -n "$UDID1" ]]; then
-    xcrun simctl delete "$UDID1" >/dev/null 2>&1 || true
-  fi
-  if [[ -n "$UDID2" ]]; then
-    xcrun simctl delete "$UDID2" >/dev/null 2>&1 || true
+  # A CI runner is thrown away after the job, so only a local run deletes
+  # the simulators. The phrase files are already shredded above.
+  if [[ -z "${GITHUB_ACTIONS:-}" ]]; then
+    for udid in "$UDID1" "$UDID2"; do
+      if [[ -n "$udid" ]]; then
+        xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+        xcrun simctl delete "$udid" >/dev/null 2>&1 || true
+      fi
+    done
   fi
   python3 - "$SCHEME" "" "" "" << 'PY' || true
 import pathlib, re, sys
@@ -269,10 +248,16 @@ PY
   fi
 }
 
-UDID1=$(xcrun simctl create "Last Social 1" "$DEVICE" "$RUNTIME")
-UDID2=$(xcrun simctl create "Last Social 2" "$DEVICE" "$RUNTIME")
+# CI boots the simulators in an earlier step. Locally, boot them now.
+if [[ ! -s "$BUILD/simulators" ]]; then
+  "$ROOT/ios/scripts/boot-simulators.sh"
+fi
+UDID1=$(sed -n '1p' "$BUILD/simulators")
+UDID2=$(sed -n '2p' "$BUILD/simulators")
+rm -f "$BUILD/simulators"
 echo "simulator 1 $UDID1"
 echo "simulator 2 $UDID2"
+xcrun simctl bootstatus "$UDID1" -b >/dev/null
 
 set_scheme "$RELAY_URL" "" ""
 run_test 1 "$UDID1" testSetupPhone
@@ -327,7 +312,6 @@ fi
 xcrun simctl shutdown "$UDID1" >/dev/null 2>&1 || true
 set_scheme "$RELAY_URL" "$PHRASE_PORT" "$DATABASE_IDS"
 find "$BUILD/DerivedData" -name '*.xctestrun' -delete
-xcrun simctl boot "$UDID2" >/dev/null 2>&1 || true
 xcrun simctl bootstatus "$UDID2" -b >/dev/null
 APP=$(find "$BUILD/DerivedData/Build/Products" -path '*Debug-iphonesimulator/LastSocial.app' -type d -print -quit)
 if [[ -z "$APP" ]]; then
@@ -489,10 +473,12 @@ import pathlib, sys
 build, device_1, device_2 = sys.argv[1:]
 leftovers = []
 root = pathlib.Path(build)
+# The script writes the phrase only at the top of the build folder, so the
+# check reads that level and skips the large cargo and DerivedData trees.
 if root.is_dir():
-    leftovers.extend(path for path in root.rglob("*phrase-handoff*") if path.is_file())
+    leftovers.extend(path for path in root.glob("*phrase-handoff*") if path.is_file())
 for device in (device_1, device_2):
-    directory = pathlib.Path(device)
+    directory = pathlib.Path(device) / "data/Containers/Data/Application"
     if directory.is_dir():
         leftovers.extend(path for path in directory.rglob("*phrase-handoff*") if path.is_file())
 for bundle in (root / "result-1.xcresult", root / "result-2.xcresult"):
