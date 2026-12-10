@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 BUILD="$ROOT/ios/build"
 LIB="$BUILD/liblastdb_ffi-sim.a"
-RELAY_BIN="$BUILD/target/debug/reference_relay"
+RELAY_BIN="$BUILD/bin/reference_relay"
 SCHEME="$ROOT/ios/LastSocial.xcodeproj/xcshareddata/xcschemes/LastSocial.xcscheme"
 if [[ ! -s "$LIB" ]]; then
   echo "build the XCFramework before the proof"

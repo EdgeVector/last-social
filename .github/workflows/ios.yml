@@ -37,7 +37,22 @@ jobs:
       # they run while the LastDB build restores and links.
       - name: Start the simulators
         run: ios/scripts/boot-simulators.sh
+      # The finished FFI outputs are keyed by the LastDB pin and the build
+      # script. A hit skips Rust and cargo. Cargo cannot reuse its own
+      # cache for the LastDB crates, because a fresh checkout has new mtimes.
+      - name: Restore the FFI outputs
+        id: outputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ios/build/swift
+            ios/build/headers
+            ios/build/LastDBFFI.xcframework
+            ios/build/liblastdb_ffi-sim.a
+            ios/build/bin
+          key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('ios/LASTDB_SHA', 'ios/scripts/build-xcframework.sh') }}
       - name: Install Rust
+        if: steps.outputs.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
@@ -48,10 +63,9 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-path
-      # The cargo target directory is keyed by the LastDB pin, so a run that
-      # does not move the pin reuses the whole FFI and relay build.
-      - name: Restore the LastDB build
+      - name: Restore the cargo build
         id: cache
+        if: steps.outputs.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -61,11 +75,12 @@ jobs:
             ios/build/target
           key: ios-lastdb-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('ios/LASTDB_SHA') }}
       - name: Build the XCFramework
+        if: steps.outputs.outputs.cache-hit != 'true'
         env:
           LAST_SOCIAL_DEVICE_SLICE: "0"
         run: ios/scripts/build-xcframework.sh
-      - name: Save the LastDB build
-        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Save the cargo build
+        if: steps.outputs.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -74,6 +89,17 @@ jobs:
             ~/.cargo/git/db
             ios/build/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Save the FFI outputs
+        if: steps.outputs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ios/build/swift
+            ios/build/headers
+            ios/build/LastDBFFI.xcframework
+            ios/build/liblastdb_ffi-sim.a
+            ios/build/bin
+          key: ${{ steps.outputs.outputs.cache-primary-key }}
       # This job does not upload files. proof.sh deletes the recovery-phrase
       # file as soon as the restore has read it, and deletes the local
       # result bundles before this job can finish. The phrase is not logged.

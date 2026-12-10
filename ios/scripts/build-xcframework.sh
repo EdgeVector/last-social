@@ -166,7 +166,11 @@ if [[ ! -s "$CARGO_TARGET_DIR/debug/reference_relay" ]]; then
   echo "the loopback relay was not built"
   exit 1
 fi
-echo "reference relay $CARGO_TARGET_DIR/debug/reference_relay"
+# The finished tools sit in ios/build/bin, outside the cargo tree, so CI can
+# cache the outputs alone and skip cargo when the pin did not move.
+mkdir -p "$BUILD/bin"
+cp "$CARGO_TARGET_DIR/debug/reference_relay" "$BUILD/bin/reference_relay"
+echo "reference relay $BUILD/bin/reference_relay"
 if [[ -n "$DEVICE_LIB" ]]; then
   echo "device slice: unsigned aarch64-apple-ios"
 else
