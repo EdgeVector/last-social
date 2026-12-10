@@ -177,7 +177,8 @@ The pinned LastDB commit is `ios/LASTDB_SHA`. `ios/scripts/build-xcframework.sh`
 builds `lastdb_ffi` with `--features embedded` for `aarch64-apple-ios-sim`, and
 for `aarch64-apple-ios` when that target links, then generates Swift bindings.
 The app is unsigned. `.github/workflows/ios.yml` runs on a push to `main` and
-on `workflow_dispatch`. It does not run on pull requests. QR pairing is part B.
+on `workflow_dispatch`, and on pull requests to `main`. It caches the cargo
+output by the LastDB pin. QR pairing is part B.
 
 Mailbox invites are a later milestone. People documents that design. This
 version does not ask for the mailbox extension.

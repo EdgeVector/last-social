@@ -4,7 +4,6 @@ import Foundation
 
 private final class CoreStackBox<T>: @unchecked Sendable {
     var result: Result<T, Error>?
-    var done = false
 }
 
 struct PhoneError: Error, LocalizedError, Sendable {
@@ -554,16 +553,17 @@ final class PhoneSession: @unchecked Sendable {
         let thread = Thread {
             slot.result = Result(catching: work)
             finished.signal()
-            DispatchQueue.main.async {
-                slot.done = true
-                CFRunLoopStop(CFRunLoopGetMain())
-            }
+            // Wake the main run loop so it sees the signal at once.
+            DispatchQueue.main.async {}
         }
         thread.stackSize = 64 * 1024 * 1024
         thread.start()
         if Thread.isMainThread {
-            while !slot.done {
-                RunLoop.current.run(mode: .common, before: .distantFuture)
+            // Keep the main run loop serviced in the default mode until the
+            // core thread signals. `.common` is not a mode a run loop can run
+            // in: CFRunLoopRunSpecific returns at once, and the loop spins.
+            while finished.wait(timeout: .now()) == .timedOut {
+                _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 1))
             }
         } else {
             finished.wait()

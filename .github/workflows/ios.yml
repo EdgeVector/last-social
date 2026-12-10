@@ -1,36 +1,34 @@
 name: iOS simulator
 
-# Push to main, and a manual dispatch. Not pull_request: a fork cannot start
-# this job. No secrets, no Apple signing.
-#
-# GitHub registers workflow_dispatch only after this file is on the default
-# branch. The proof branch is listed so a push of that branch runs the job
-# before then. It is not a pull_request trigger.
+# Builds the app against the pinned LastDB commit and runs the two-simulator
+# proof. No secrets and no Apple signing, so a pull request from a fork can
+# run it too.
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches:
-      - main
-      - cursor/last-social-m2-a-3a0b
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}-${{ github.run_id }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('ios-pr-{0}', github.event.pull_request.number) || format('ios-{0}-{1}', github.ref, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
-  CARGO_BUILD_JOBS: "4"
+  CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.96.1"
 
 jobs:
   proof:
     name: Simulator proof
     runs-on: macos-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -38,17 +36,43 @@ jobs:
       - name: Install Rust
         run: |
           set -euo pipefail
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.96.1
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
+            --target aarch64-apple-ios-sim --target aarch64-apple-ios
+          rustup default "$RUST_TOOLCHAIN"
       - name: Show Xcode
         run: |
           set -euo pipefail
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-path
+      # The cargo target directory is keyed by the LastDB pin, so a run that
+      # does not move the pin reuses the whole FFI and relay build.
+      - name: Restore the LastDB build
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ios/build/target
+          key: ios-lastdb-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('ios/LASTDB_SHA') }}
       - name: Build the XCFramework
+        env:
+          LAST_SOCIAL_DEVICE_SLICE: "0"
         run: ios/scripts/build-xcframework.sh
+      - name: Save the LastDB build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ios/build/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       # This job does not upload files. proof.sh deletes the recovery-phrase
       # file as soon as the restore has read it, and deletes the local
       # result bundles before this job can finish. The phrase is not logged.
       - name: Prove two simulators
+        timeout-minutes: 15
         run: ios/scripts/proof.sh

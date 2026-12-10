@@ -22,12 +22,16 @@ export IPHONEOS_DEPLOYMENT_TARGET=17.0
 
 BUILD="$ROOT/ios/build"
 SRC="$BUILD/lastdb"
-rm -rf "$SRC"
+# Cargo output lives outside the source checkout so CI can cache it by pin.
+export CARGO_TARGET_DIR="$BUILD/target"
 mkdir -p "$BUILD"
-git init "$SRC"
-git -C "$SRC" remote add origin https://github.com/EdgeVector/lastdb.git
-git -C "$SRC" fetch --depth 1 origin "$PIN"
-git -C "$SRC" checkout --detach FETCH_HEAD
+if [[ "$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)" != "$PIN" ]]; then
+  rm -rf "$SRC"
+  git init -q "$SRC"
+  git -C "$SRC" remote add origin https://github.com/EdgeVector/lastdb.git
+  git -C "$SRC" fetch -q --depth 1 origin "$PIN"
+  git -C "$SRC" checkout -q --detach FETCH_HEAD
+fi
 HEAD=$(git -C "$SRC" rev-parse HEAD)
 if [[ "$HEAD" != "$PIN" ]]; then
   echo "lastdb checkout is $HEAD, not $PIN"
@@ -42,15 +46,18 @@ SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 
 SDKROOT="$SIM_SDK" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
-SIM_LIB="$SRC/target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a"
+SIM_LIB="$CARGO_TARGET_DIR/aarch64-apple-ios-sim/debug/liblastdb_ffi.a"
 if [[ ! -s "$SIM_LIB" ]]; then
   echo "the simulator static library is missing"
   exit 1
 fi
 
 DEVICE_LIB=""
-if SDKROOT="$IOS_SDK" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios; then
-  DEVICE_LIB="$SRC/target/aarch64-apple-ios/debug/liblastdb_ffi.a"
+# LAST_SOCIAL_DEVICE_SLICE=0 skips the device slice. The simulator proof does not link it.
+if [[ "${LAST_SOCIAL_DEVICE_SLICE:-1}" == "0" ]]; then
+  echo "device slice skipped"
+elif SDKROOT="$IOS_SDK" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios; then
+  DEVICE_LIB="$CARGO_TARGET_DIR/aarch64-apple-ios/debug/liblastdb_ffi.a"
   if [[ ! -s "$DEVICE_LIB" ]]; then
     DEVICE_LIB=""
   fi
@@ -155,11 +162,11 @@ fi
 ln -sfn "$SLICE" "$BUILD/liblastdb_ffi-sim.a"
 echo "XCFramework $XC"
 cargo build -p reference_relay --locked --bin reference_relay
-if [[ ! -s "$SRC/target/debug/reference_relay" ]]; then
+if [[ ! -s "$CARGO_TARGET_DIR/debug/reference_relay" ]]; then
   echo "the loopback relay was not built"
   exit 1
 fi
-echo "reference relay $SRC/target/debug/reference_relay"
+echo "reference relay $CARGO_TARGET_DIR/debug/reference_relay"
 if [[ -n "$DEVICE_LIB" ]]; then
   echo "device slice: unsigned aarch64-apple-ios"
 else
