@@ -14,6 +14,7 @@
 		A20000000000000000000014 /* lastdb_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* lastdb_ffi.swift */; };
 		A20000000000000000000015 /* Proof.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* Proof.swift */; };
 		A20000000000000000000016 /* last-social-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* last-social-v1.json */; };
+		A20000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -36,6 +37,7 @@
 		A10000000000000000000014 /* lastdb_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = lastdb_ffi.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* Proof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Proof.swift; sourceTree = "<group>"; };
 		A10000000000000000000016 /* last-social-v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "last-social-v1.json"; sourceTree = "<group>"; };
+		A10000000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -74,6 +76,7 @@
 				A10000000000000000000012 /* PhoneSession.swift */,
 				A10000000000000000000013 /* PhotoDraft.swift */,
 				A10000000000000000000016 /* last-social-v1.json */,
+				A10000000000000000000017 /* Assets.xcassets */,
 			);
 			path = LastSocial;
 			sourceTree = "<group>";
@@ -207,6 +210,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A20000000000000000000016 /* last-social-v1.json in Resources */,
+				A20000000000000000000017 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -289,11 +293,14 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				LASTDB_FFI_LIB = "$(PROJECT_DIR)/build/liblastdb_ffi-sim.a";
+				"LASTDB_FFI_LIB[sdk=iphoneos*]" = "$(PROJECT_DIR)/build/liblastdb_ffi-device.a";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
 				OTHER_LDFLAGS = (
 					"-force_load",
-					"$(PROJECT_DIR)/build/liblastdb_ffi-sim.a",
+					"$(LASTDB_FFI_LIB)",
 					"-lc++",
 					"-lz",
 					"-liconv",
@@ -313,7 +320,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.edgevector.lastsocial;
 				PRODUCT_MODULE_NAME = LastSocial;
 				PRODUCT_NAME = LastSocial;
-				SUPPORTED_PLATFORMS = iphonesimulator;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -348,11 +355,14 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				LASTDB_FFI_LIB = "$(PROJECT_DIR)/build/liblastdb_ffi-sim.a";
+				"LASTDB_FFI_LIB[sdk=iphoneos*]" = "$(PROJECT_DIR)/build/liblastdb_ffi-device.a";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
 				OTHER_LDFLAGS = (
 					"-force_load",
-					"$(PROJECT_DIR)/build/liblastdb_ffi-sim.a",
+					"$(LASTDB_FFI_LIB)",
 					"-lc++",
 					"-lz",
 					"-liconv",
@@ -372,7 +382,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.edgevector.lastsocial;
 				PRODUCT_MODULE_NAME = LastSocial;
 				PRODUCT_NAME = LastSocial;
-				SUPPORTED_PLATFORMS = iphonesimulator;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;

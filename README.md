@@ -212,5 +212,29 @@ same simulator (app removed, Keychain reset) scans it and gets the same Family,
 Friends, and feed with a new device id. Opening it after its end time deletes
 the paired home and the seed. The pairing secret is never printed.
 
+**TestFlight.** `.github/workflows/testflight.yml` runs after the iOS
+simulator proof passes on a push to `main`. It builds the release
+`aarch64-apple-ios` library (`LAST_SOCIAL_TARGET=device-release`), archives the
+app with automatic, cloud-managed signing for the Edge Vector Foundation team,
+and uploads it to TestFlight for internal testers (`ios/scripts/testflight.sh`).
+The build number is the workflow run number. It runs on free GitHub macOS
+runners.
+
+It reads the App Store Connect API key from the repository secrets
+`ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY` (the `.p8` text). When one
+is missing, the job writes a notice and ends green without uploading. The team
+id comes from the repository variable `APPLE_TEAM_ID`, or `AMF33YZX7Z`.
+
+One-time setup in App Store Connect:
+
+1. Create the app record for bundle id `com.edgevector.lastsocial`.
+2. Create a Team API key with the Admin role. Cloud-managed signing needs it.
+3. Add the three secrets to this repository.
+4. Add an internal testing group with automatic distribution, and add
+   yourself to it.
+
+A manual run with `unsigned: true` archives without signing and uploads
+nothing. It checks that the device build compiles and links.
+
 Mailbox invites are a later milestone. People documents that design. This
 version does not ask for the mailbox extension.
