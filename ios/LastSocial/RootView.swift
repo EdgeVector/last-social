@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -8,10 +9,22 @@ struct RootView: View {
     @State private var busy = false
     @State private var errorText: String?
     @State private var showRestore = false
+    @State private var showPair = false
+    @State private var checkedPairing = false
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button("Pair with my node") {
+                        showPair = true
+                    }
+                    .disabled(busy || setup != nil || session != nil)
+                    .accessibilityIdentifier("pair-button")
+                } footer: {
+                    Text("Run `lastdb pair qr` on your node and scan the code. This phone then uses your node's identity until the pairing ends.")
+                }
+
                 Section {
                     Button("Set up on this phone") {
                         startSetup()
@@ -51,6 +64,15 @@ struct RootView: View {
                 }
             }
             .navigationTitle("Last Social")
+            .task {
+                openStoredPairing()
+            }
+            .sheet(isPresented: $showPair) {
+                PairView { paired in
+                    setup = paired
+                    showPair = false
+                }
+            }
             .sheet(isPresented: $showRestore) {
                 RestoreView { restored in
                     setup = restored
@@ -78,9 +100,7 @@ struct RootView: View {
     @ViewBuilder
     private func nodeSection(_ report: PhoneReport) -> some View {
         Section("This phone") {
-            Text(report.role == "restore"
-                 ? "This phone restored Family and Friends. The seed stayed in the core."
-                 : "The node is in Application Support. The seed stays in the core.")
+            Text(nodeText(report))
             LabeledContent("Family") {
                 Text(report.familyDatabase ? "Created" : "Missing")
             }
@@ -111,6 +131,26 @@ struct RootView: View {
             Text(postBody(setup.report))
                 .accessibilityIdentifier("feed-post")
             Text("The photo key is the SHA-256 of the original. The thumbnail has no GPS.")
+        }
+    }
+
+    private func openStoredPairing() {
+        guard !checkedPairing else { return }
+        checkedPairing = true
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let paired = try PhoneSession().openStoredPairing()
+                DispatchQueue.main.async {
+                    setup = paired
+                    busy = false
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    errorText = PhoneSession.redact(error.localizedDescription)
+                    busy = false
+                }
+            }
         }
     }
 
@@ -157,6 +197,21 @@ struct RootView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func nodeText(_ report: PhoneReport) -> String {
+        switch report.role {
+        case "restore":
+            return "This phone restored Family and Friends. The seed stayed in the core."
+        case "paired":
+            let ends = report.pairingExpiresMs.map {
+                Date(timeIntervalSince1970: TimeInterval($0) / 1000)
+                    .formatted(date: .abbreviated, time: .shortened)
+            } ?? "a set time"
+            return "This phone is paired with your node until \(ends). It syncs through your cloud log and the relay."
+        default:
+            return "The node is in Application Support. The seed stays in the core."
         }
     }
 
@@ -226,6 +281,157 @@ private struct RestoreView: View {
                     message = PhoneSession.redact(error.localizedDescription)
                 }
             }
+        }
+    }
+}
+
+/// Scan the code `lastdb pair qr` shows, or paste its text.
+private struct PairView: View {
+    @Environment(\.dismiss) private var dismiss
+    var onPaired: (PhoneSetup) -> Void
+    @State private var pasted = ""
+    @State private var message: String?
+    @State private var busy = false
+    @State private var scanned = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if QRScannerView.available {
+                        QRScannerView { text in
+                            guard !scanned else { return }
+                            scanned = true
+                            pair(text)
+                        }
+                        .frame(height: 280)
+                        .accessibilityIdentifier("pair-scanner")
+                    } else {
+                        Text("This device has no camera. Paste the code text instead.")
+                    }
+                } footer: {
+                    Text("On your node, run `lastdb pair qr`. The code works once, for 5 minutes. Treat it like your recovery phrase.")
+                }
+                Section("Or paste the code") {
+                    SecureField("Pairing code", text: $pasted)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("pair-code")
+                    Button("Pair") {
+                        let text = pasted
+                        pasted.removeAll(keepingCapacity: false)
+                        pair(text)
+                    }
+                    .disabled(busy || pasted.isEmpty)
+                    .accessibilityIdentifier("pair-submit")
+                }
+                if busy {
+                    ProgressView("Pairing")
+                }
+                if let message {
+                    Text(message)
+                        .accessibilityIdentifier("pair-message")
+                }
+            }
+            .navigationTitle("Pair with my node")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func pair(_ text: String) {
+        busy = true
+        message = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let paired = try PhoneSession().pair(qr: text)
+                DispatchQueue.main.async {
+                    busy = false
+                    onPaired(paired)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    busy = false
+                    scanned = false
+                    message = PhoneSession.redact(error.localizedDescription)
+                }
+            }
+        }
+    }
+}
+
+/// A camera preview that reports the first QR code it reads.
+private struct QRScannerView: UIViewControllerRepresentable {
+    static var available: Bool {
+        AVCaptureDevice.default(for: .video) != nil
+    }
+
+    var onCode: (String) -> Void
+
+    func makeUIViewController(context: Context) -> ScannerController {
+        let controller = ScannerController()
+        controller.onCode = onCode
+        return controller
+    }
+
+    func updateUIViewController(_ controller: ScannerController, context: Context) {}
+
+    final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+        var onCode: ((String) -> Void)?
+        private let session = AVCaptureSession()
+        private var preview: AVCaptureVideoPreviewLayer?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                guard granted else { return }
+                DispatchQueue.main.async { self.configure() }
+            }
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            preview?.frame = view.bounds
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            let session = session
+            DispatchQueue.global(qos: .userInitiated).async { session.stopRunning() }
+        }
+
+        private func configure() {
+            guard let camera = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: camera),
+                  session.canAddInput(input) else { return }
+            session.addInput(input)
+            let output = AVCaptureMetadataOutput()
+            guard session.canAddOutput(output) else { return }
+            session.addOutput(output)
+            output.setMetadataObjectsDelegate(self, queue: .main)
+            output.metadataObjectTypes = [.qr]
+            let layer = AVCaptureVideoPreviewLayer(session: session)
+            layer.videoGravity = .resizeAspectFill
+            layer.frame = view.bounds
+            view.layer.addSublayer(layer)
+            preview = layer
+            let session = session
+            DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
+        }
+
+        func metadataOutput(
+            _ output: AVCaptureMetadataOutput,
+            didOutput metadataObjects: [AVMetadataObject],
+            from connection: AVCaptureConnection
+        ) {
+            guard let code = metadataObjects.compactMap({ $0 as? AVMetadataMachineReadableCodeObject })
+                .first(where: { $0.type == .qr })?.stringValue else { return }
+            let session = session
+            DispatchQueue.global(qos: .userInitiated).async { session.stopRunning() }
+            onCode?(code)
         }
     }
 }

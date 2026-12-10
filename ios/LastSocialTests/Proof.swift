@@ -69,6 +69,47 @@ final class ProofTests: XCTestCase {
         print("LAST_SOCIAL_PROOF restore")
     }
 
+    /// Scan the code `lastdb pair qr` printed on the host. The code is a
+    /// secret: it arrives in one file, which this test wipes as it reads it.
+    func testPairedPhone() throws {
+        let url = try PhoneSession.supportRoot().appendingPathComponent("pair-qr-handoff")
+        let data = try Data(contentsOf: url)
+        try wipe(url, count: data.count)
+        guard var code = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !code.isEmpty else {
+            throw PhoneError("the pairing code was empty")
+        }
+        defer { code.removeAll(keepingCapacity: false) }
+        print("LAST_SOCIAL_PROOF pair-start")
+        let setup = try PhoneSession().pair(qr: code)
+        code.removeAll(keepingCapacity: false)
+        let report = setup.report
+        XCTAssertEqual(report.role, "paired")
+        XCTAssertTrue(report.familyDatabase)
+        XCTAssertTrue(report.friendsDatabase)
+        XCTAssertEqual(report.originalSHA256, report.photoKey)
+        XCTAssertEqual(report.identityKeyBytes, 0)
+        XCTAssertEqual(report.feed.count, 1)
+        XCTAssertNotNil(report.pairingExpiresMs)
+
+        // A second open reads the Keychain seed, as a relaunch does.
+        let reopened = try PhoneSession().openStoredPairing()
+        XCTAssertEqual(reopened?.report.feed, report.feed)
+
+        // The end: the core deletes the paired home and the app deletes the seed.
+        let ended = try PhoneSession.proveEnded()
+        XCTAssertTrue(ended.homeDeleted)
+        XCTAssertTrue(ended.keychainCleared)
+        XCTAssertNil(try PhoneSession().openStoredPairing())
+
+        let decoded = try readProof()
+        XCTAssertEqual(decoded.deviceId, report.deviceId)
+        let marks = ["paired_home_deleted": ended.homeDeleted, "paired_seed_deleted": ended.keychainCleared]
+        let markURL = try PhoneSession.supportRoot().appendingPathComponent("pair-ended.json")
+        try JSONSerialization.data(withJSONObject: marks, options: [.sortedKeys]).write(to: markURL, options: .atomic)
+        print("LAST_SOCIAL_PROOF paired")
+    }
+
     private func writeHandoff(_ phrase: String) throws {
         let url = try PhoneSession.phraseHandoffURL()
         guard let data = phrase.data(using: .utf8), !data.isEmpty else {
