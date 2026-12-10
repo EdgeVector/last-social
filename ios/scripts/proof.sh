@@ -294,7 +294,9 @@ run_test() {
     -destination-timeout 180 \
     -derivedDataPath "$BUILD/DerivedData" \
     -resultBundlePath "$BUILD/result-$label.xcresult" \
-    CODE_SIGNING_ALLOWED=NO \
+    CODE_SIGN_STYLE=Manual \
+    CODE_SIGN_IDENTITY=- \
+    CODE_SIGNING_ALLOWED=YES \
     CODE_SIGNING_REQUIRED=NO \
     -only-testing:"LastSocialTests/ProofTests/$test" \
     2>&1 | tee "$log"

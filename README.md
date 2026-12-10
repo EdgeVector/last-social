@@ -179,7 +179,7 @@ booting at once stall the GitHub macOS runner.
 The pinned LastDB commit is `ios/LASTDB_SHA`. `ios/scripts/build-xcframework.sh`
 builds `lastdb_ffi` with `--features embedded` for `aarch64-apple-ios-sim`, and
 for `aarch64-apple-ios` when that target links, then generates Swift bindings.
-The app is unsigned. `.github/workflows/ios.yml` runs on a push to `main` and
+The proof signs the app ad hoc (`CODE_SIGN_IDENTITY=-`), which the simulator Keychain needs; it uses no Apple team. `.github/workflows/ios.yml` runs on a push to `main` and
 on `workflow_dispatch`, and on pull requests to `main`. It caches the finished
 FFI outputs by the LastDB pin and the build script, and skips Rust and cargo
 on a hit. QR pairing is part B.
