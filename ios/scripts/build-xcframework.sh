@@ -91,6 +91,12 @@ for symbol in \
   readOriginal \
   readInline \
   restoreFromRecoveryPhrase \
+  pairingScan \
+  pairingPoll \
+  pairingCommit \
+  pairingCancel \
+  openPaired \
+  expiresMs \
   deviceId \
   recordJson \
   inlineFile \
@@ -171,6 +177,14 @@ fi
 mkdir -p "$BUILD/bin"
 cp "$CARGO_TARGET_DIR/debug/reference_relay" "$BUILD/bin/reference_relay"
 echo "reference relay $BUILD/bin/reference_relay"
+# The node CLI shows the pairing QR code in the proof (`lastdb pair qr`).
+cargo build -p lastdb_node --locked --bin lastdb
+if [[ ! -s "$CARGO_TARGET_DIR/debug/lastdb" ]]; then
+  echo "the lastdb CLI was not built"
+  exit 1
+fi
+cp "$CARGO_TARGET_DIR/debug/lastdb" "$BUILD/bin/lastdb"
+echo "lastdb CLI $BUILD/bin/lastdb"
 if [[ -n "$DEVICE_LIB" ]]; then
   echo "device slice: unsigned aarch64-apple-ios"
 else

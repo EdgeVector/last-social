@@ -1,9 +1,11 @@
 #!/bin/bash
-# One simulator, two installs of the app. Install 1 creates a node and posts
-# a photo. The app is then removed, the simulator Keychain is reset, and
-# install 2 restores from the recovery phrase. The phrase is never printed. The only
-# copy on disk is removed as soon as the restore has read it. This script
-# uploads nothing: no artifact, no log file, and no result bundle.
+# One simulator, three installs of the app. Install 1 creates a node and posts
+# a photo. After each run the app is removed and the simulator Keychain is
+# reset. Install 2 restores from the recovery phrase. Install 3 pairs by
+# scanning the code `lastdb pair qr` shows for install 1's node. Neither the
+# phrase nor the pairing code is printed; each on-disk copy is removed as soon
+# as it is read. This script uploads nothing: no artifact, no log file, and no
+# result bundle.
 
 set -euo pipefail
 
@@ -11,6 +13,7 @@ ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 BUILD="$ROOT/ios/build"
 LIB="$BUILD/liblastdb_ffi-sim.a"
 RELAY_BIN="$BUILD/bin/reference_relay"
+LASTDB_CLI="$BUILD/bin/lastdb"
 SCHEME="$ROOT/ios/LastSocial.xcodeproj/xcshareddata/xcschemes/LastSocial.xcscheme"
 if [[ ! -s "$LIB" ]]; then
   echo "build the XCFramework before the proof"
@@ -20,9 +23,8 @@ if [[ ! -x "$RELAY_BIN" ]]; then
   echo "build the loopback relay before the proof"
   exit 1
 fi
-
-if grep -nE 'pairingImport\(' "$ROOT/ios/LastSocial/"*.swift; then
-  echo "the app calls pairing import"
+if [[ ! -x "$LASTDB_CLI" ]]; then
+  echo "build the lastdb CLI before the proof"
   exit 1
 fi
 if grep -n 'identity.key' "$ROOT/ios/LastSocial/"*.swift | grep -q 'contentsOf'; then
@@ -39,6 +41,8 @@ UDID1=""
 UDID2=""
 RELAY_PID=""
 PHRASE_PID=""
+MAILBOX_PID=""
+PAIR_PID=""
 
 # Overwrite and unlink every recovery-phrase file. include_build is "yes"
 # or "no". Remaining arguments are simulator UDIDs.
@@ -57,6 +61,7 @@ include_build = sys.argv[1] == "yes"
 build = pathlib.Path(sys.argv[2])
 if include_build:
     shred(build / "phrase-handoff")
+    shred(build / "pair-qr-handoff")
 home = pathlib.Path.home() / "Library/Developer/CoreSimulator/Devices"
 for udid in sys.argv[3:]:
     if not udid:
@@ -64,13 +69,15 @@ for udid in sys.argv[3:]:
     root = home / udid / "data/Containers/Data/Application"
     if not root.is_dir():
         continue
-    for found in list(root.rglob("*phrase-handoff*")):
+    for found in list(root.rglob("*phrase-handoff*")) + list(root.rglob("*pair-qr-handoff*")):
         shred(found)
 PY
 }
 
 remove_result_bundles() {
-  rm -rf "$BUILD/result-1.xcresult" "$BUILD/result-2.xcresult"
+  rm -rf "$BUILD/result-1.xcresult" "$BUILD/result-2.xcresult" "$BUILD/result-3.xcresult"
+  # The host copy of install 1's node home holds the node identity.
+  rm -rf "$BUILD/owner-node"
 }
 
 cleanup() {
@@ -80,6 +87,12 @@ cleanup() {
   fi
   if [[ -n "$PHRASE_PID" ]]; then
     kill "$PHRASE_PID" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$PAIR_PID" ]]; then
+    kill "$PAIR_PID" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$MAILBOX_PID" ]]; then
+    kill "$MAILBOX_PID" >/dev/null 2>&1 || true
   fi
   shred_phrase_files yes "$UDID1" "$UDID2"
   remove_result_bundles
@@ -151,6 +164,78 @@ fi
 RELAY_URL="http://${RELAY_ADDR}"
 echo "relay $RELAY_URL"
 
+# A loopback stand-in for the LastDB Cloud mailbox: the presigned-upload
+# contract, PUT once, public GET, and DELETE. Only `lastdb pair qr` and the
+# paired phone use it.
+rm -f "$BUILD/mailbox.addr"
+python3 - "$BUILD/mailbox.addr" << 'PY'
+import json, os, pathlib, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+CAP = 64 * 1024
+
+class Mailbox(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/mailbox/v1/upload":
+            return self._send(404, b"")
+        body = json.loads(self._read())
+        if int(body["size"]) > CAP:
+            return self._send(413, b'{"field":"size.max"}')
+        key = "m/" + body["address"]
+        port = self.server.server_address[1]
+        self._send(200, json.dumps({
+            "url": f"http://127.0.0.1:{port}/{key}", "expires_in_seconds": 300, "key": key,
+        }).encode())
+
+    def do_PUT(self):
+        key = self.path.lstrip("/")
+        data = self._read()
+        if len(data) > CAP or self.headers.get("If-None-Match") != "*":
+            return self._send(400, b"")
+        if key in self.server.objects:
+            return self._send(412, b"")
+        self.server.objects[key] = data
+        self._send(200, b"")
+
+    def do_GET(self):
+        data = self.server.objects.get(self.path.lstrip("/"))
+        self._send(404, b"") if data is None else self._send(200, data)
+
+    def do_DELETE(self):
+        self.server.objects.pop(self.path.lstrip("/"), None)
+        self._send(204, b"")
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _read(self):
+        return self.rfile.read(int(self.headers.get("Content-Length", "0")))
+
+    def _send(self, status, body):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Mailbox)
+server.objects = {}
+child = os.fork()
+if child == 0:
+    os.setsid()
+    server.serve_forever()
+    os._exit(0)
+pathlib.Path(sys.argv[1]).write_text(f"http://127.0.0.1:{server.server_address[1]}\n{child}\n", encoding="utf-8")
+os._exit(0)
+PY
+MAILBOX_URL=$(head -n 1 "$BUILD/mailbox.addr")
+MAILBOX_PID=$(sed -n '2p' "$BUILD/mailbox.addr")
+if [[ -z "${MAILBOX_URL:-}" || -z "${MAILBOX_PID:-}" ]]; then
+  echo "the loopback mailbox did not bind"
+  exit 1
+fi
+echo "mailbox $MAILBOX_URL"
+
 set_scheme() {
   python3 - "$SCHEME" "$1" "$2" "$3" << 'PY'
 import pathlib, re, sys
@@ -219,8 +304,10 @@ run_test() {
     echo "the core printed a recovery phrase"
     exit 1
   fi
-  if [[ -f "$BUILD/phrase-handoff" ]]; then
-    if ! python3 - "$BUILD/phrase-handoff" "$log" "$BUILD/result-$label.xcresult" << 'PY'
+  local secret
+  for secret in "$BUILD/phrase-handoff" "$BUILD/pair-qr-secret"; do
+  if [[ -f "$secret" ]]; then
+    if ! python3 - "$secret" "$log" "$BUILD/result-$label.xcresult" << 'PY'
 import pathlib, sys
 needle = pathlib.Path(sys.argv[1]).read_bytes().strip()
 
@@ -240,10 +327,11 @@ for path in sys.argv[2:]:
         raise SystemExit(1)
 PY
     then
-      echo "the recovery phrase was written to a log or a result bundle"
+      echo "a recovery phrase or pairing secret was written to a log or a result bundle"
       exit 1
     fi
   fi
+  done
   if [[ "$status" -ne 0 ]]; then
     echo "xcodebuild test failed"
     exit "$status"
@@ -279,6 +367,61 @@ print(f"{family},{friends}")
 PY
 )
 echo "databases recorded"
+
+# The owner's node shows the pairing code. Install 1's node home is copied to
+# the host before the app is removed, and the host's `lastdb` CLI serves it as
+# the owner's computer would. The CLI waits in the background until the phone
+# takes the code. The copy holds the node identity, so it is deleted at the end.
+SIM1_DATA=$(xcrun simctl get_app_container "$UDID1" com.edgevector.lastsocial data)
+if [[ ! -s "$SIM1_DATA/Library/Application Support/LastSocial/node/identity.key" ]]; then
+  echo "install 1 has no node home to pair from"
+  exit 1
+fi
+xcrun simctl terminate "$UDID1" com.edgevector.lastsocial >/dev/null 2>&1 || true
+rm -rf "$BUILD/owner-node"
+cp -R "$SIM1_DATA/Library/Application Support/LastSocial/node" "$BUILD/owner-node"
+chmod -R go-rwx "$BUILD/owner-node"
+SIM1_HOME="$BUILD/owner-node"
+rm -f "$BUILD/pair-qr-handoff" "$BUILD/pair-qr-secret" "$BUILD/pair-qr.json" "$BUILD/pair-done.json"
+mkfifo "$BUILD/pair-qr.fifo"
+python3 - "$LASTDB_CLI" "$SIM1_HOME" "$MAILBOX_URL" "$BUILD" << 'PY' &
+import json, os, pathlib, subprocess, sys
+cli, home, mailbox, build = sys.argv[1:]
+build = pathlib.Path(build)
+env = {k: v for k, v in os.environ.items() if k != "LASTDB_PAIRING"}
+env.update(LASTDB_HOME=home, LASTDB_DEV_LOCAL_MAILBOX=mailbox)
+proc = subprocess.Popen([cli, "--data-dir", home, "pair", "qr", "--for", "2h", "--json"],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+first = proc.stdout.readline()
+signal = open(build / "pair-qr.fifo", "w")
+if not first:
+    signal.write("fail\n")
+    signal.close()
+    print("lastdb pair qr printed no code: " + proc.stderr.read().strip()[-400:], file=sys.stderr)
+    raise SystemExit(1)
+shown = json.loads(first)
+code = json.loads(shown["qr"])
+for name, text in (("pair-qr-handoff", shown["qr"]), ("pair-qr-secret", code["s"])):
+    path = build / name
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+public = {k: v for k, v in shown.items() if k != "qr"}
+(build / "pair-qr.json").write_text(json.dumps(public), encoding="utf-8")
+signal.write("ok\n")
+signal.close()
+done = proc.stdout.readline()
+status = proc.wait(timeout=60)
+(build / "pair-done.json").write_text(done or "null", encoding="utf-8")
+raise SystemExit(status)
+PY
+PAIR_PID=$!
+read -r PAIR_READY < "$BUILD/pair-qr.fifo"
+rm -f "$BUILD/pair-qr.fifo"
+if [[ "$PAIR_READY" != "ok" ]]; then
+  echo "lastdb pair qr did not show a code"
+  exit 1
+fi
+echo "pairing code shown"
 
 rm -f "$BUILD/phrase.port"
 python3 - "$BUILD/phrase-handoff" "$BUILD/phrase.port" << 'PY'
@@ -347,6 +490,102 @@ if [[ -n "$PHRASE_PID" ]]; then
   PHRASE_PID=""
 fi
 copy_tree_file "$UDID2" proof-result.json "$BUILD/proof-2.json"
+
+# Install 3, a fresh install with an empty Keychain, pairs by scanning the code.
+xcrun simctl terminate "$UDID2" com.edgevector.lastsocial >/dev/null 2>&1 || true
+xcrun simctl uninstall "$UDID2" com.edgevector.lastsocial
+xcrun simctl keychain "$UDID2" reset
+xcrun simctl install "$UDID2" "$APP"
+DATA=$(xcrun simctl get_app_container "$UDID2" com.edgevector.lastsocial data)
+mkdir -p "$DATA/Library/Application Support/LastSocial"
+cp "$BUILD/pair-qr-handoff" "$DATA/Library/Application Support/LastSocial/pair-qr-handoff"
+chmod 600 "$DATA/Library/Application Support/LastSocial/pair-qr-handoff"
+shred_phrase_files no "$UDID1"
+printf '%s' "$RELAY_URL" >"$DATA/Library/Application Support/LastSocial/relay-url"
+printf '%s' "$MAILBOX_URL" >"$DATA/Library/Application Support/LastSocial/mailbox-url"
+run_test 3 "$UDID2" testPairedPhone
+set +e
+wait "$PAIR_PID"
+PAIR_STATUS=$?
+set -e
+PAIR_PID=""
+if [[ "$PAIR_STATUS" -ne 0 ]]; then
+  echo "lastdb pair qr did not finish: exit $PAIR_STATUS"
+  exit 1
+fi
+copy_tree_file "$UDID2" proof-result.json "$BUILD/proof-3.json"
+copy_tree_file "$UDID2" pair-ended.json "$BUILD/pair-ended.json"
+python3 - "$BUILD" "$MAILBOX_URL" << 'PY'
+import json, pathlib, sys, urllib.error, urllib.request
+build, mailbox = pathlib.Path(sys.argv[1]), sys.argv[2]
+shown = json.loads((build / "pair-qr.json").read_text())
+done = json.loads((build / "pair-done.json").read_text())
+if done != {"paired": True}:
+    raise SystemExit(f"lastdb pair qr did not see the phone take the code: {done!r}")
+try:
+    urllib.request.urlopen(f"{mailbox}/m/{shown['address']}", timeout=10)
+    raise SystemExit("the pairing object is still in the mailbox")
+except urllib.error.HTTPError as error:
+    if error.code != 404:
+        raise SystemExit(f"mailbox read after pairing: HTTP {error.code}")
+ended = json.loads((build / "pair-ended.json").read_text())
+if ended != {"paired_home_deleted": True, "paired_seed_deleted": True}:
+    raise SystemExit(f"the ended pairing was not wiped: {ended!r}")
+PY
+
+python3 - "$BUILD/proof-1.json" "$BUILD/proof-3.json" "$BUILD/pair-qr-secret" "$BUILD/pair-qr-handoff" "$BUILD/pair-qr.json" "$BUILD/xcodebuild-1.log" "$BUILD/xcodebuild-2.log" "$BUILD/xcodebuild-3.log" "$BUILD/result-3.xcresult" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID2/data/Containers/Data/Application" << 'PY'
+import json, pathlib, sys
+proof_1, proof_3, secret_path, handoff_path, shown_path, *scanned = sys.argv[1:]
+logs, device_2 = scanned[:-1], scanned[-1]
+
+def shred(path):
+    file = pathlib.Path(path)
+    if file.is_file():
+        file.write_bytes(b"\0" * file.stat().st_size)
+        file.unlink()
+
+secret = pathlib.Path(secret_path).read_bytes().strip()
+shred(secret_path)
+shred(handoff_path)
+for found in pathlib.Path(device_2).rglob("pair-qr-handoff") if pathlib.Path(device_2).is_dir() else []:
+    shred(found)
+if len(secret) != 64:
+    raise SystemExit("the pairing secret was not 32 bytes of hex")
+
+def leaked(path):
+    file = pathlib.Path(path)
+    if not file.exists():
+        return False
+    files = [file] if file.is_file() else [child for child in file.rglob("*") if child.is_file()]
+    return any(secret in child.read_bytes() for child in files)
+
+for path in [proof_1, proof_3, shown_path, *logs]:
+    if leaked(path):
+        raise SystemExit("the pairing secret was written to a log, a result bundle, or a proof file")
+
+left = json.loads(pathlib.Path(proof_1).read_text())
+paired = json.loads(pathlib.Path(proof_3).read_text())
+shown = json.loads(pathlib.Path(shown_path).read_text())
+checks = [
+    (paired.get("role") == "paired", "install 3 did not pair"),
+    (paired.get("family_id") == left.get("family_id"), "the paired phone has another Family"),
+    (paired.get("friends_id") == left.get("friends_id"), "the paired phone has another Friends"),
+    (paired.get("feed") == left.get("feed"), "the paired feed is not equal"),
+    (paired.get("original_sha256") == left.get("photo_sha256"), "the paired original is not the Photo key"),
+    (paired.get("device_id") != left.get("device_id"), "the paired phone reused the node's device id"),
+    (paired.get("identity_key_bytes") == 0, "the paired phone wrote identity.key"),
+    (paired.get("pairing_expires_ms") == shown.get("device_expires_ms"), "the pairing end time changed"),
+]
+for ok, message in checks:
+    if not ok:
+        raise SystemExit(message)
+lifetime = shown["device_expires_ms"] - (shown["exp_ms"] - 5 * 60 * 1000)
+if abs(lifetime - 2 * 3600 * 1000) > 5000:
+    raise SystemExit(f"the pairing lifetime is {lifetime} ms, not 2 hours")
+print(f"(d) install 3 paired by scanning `lastdb pair qr` for node {shown['fingerprint']}: same Family, Friends, and feed, device {paired['device_id']}")
+print("(e) at the pairing end the core deleted the paired home and the app deleted the Keychain seed")
+print("ios proof: the pairing code opened once and its secret was not printed")
+PY
 
 python3 - "$BUILD/proof-1.json" "$BUILD/proof-2.json" "$BUILD/phrase-handoff" "$BUILD/xcodebuild-1.log" "$BUILD/xcodebuild-2.log" "$BUILD/relay.err" "$SCHEME" "$BUILD/result-1.xcresult" "$BUILD/result-2.xcresult" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID1/data/Containers/Data/Application" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID2/data/Containers/Data/Application" << 'PY'
 import json
@@ -483,11 +722,15 @@ root = pathlib.Path(build)
 # check reads that level and skips the large cargo and DerivedData trees.
 if root.is_dir():
     leftovers.extend(path for path in root.glob("*phrase-handoff*") if path.is_file())
+    leftovers.extend(path for path in root.glob("pair-qr-*") if path.is_file())
+    if (root / "owner-node").exists():
+        leftovers.append(root / "owner-node")
 for device in (device_1, device_2):
     directory = pathlib.Path(device) / "data/Containers/Data/Application"
     if directory.is_dir():
         leftovers.extend(path for path in directory.rglob("*phrase-handoff*") if path.is_file())
-for bundle in (root / "result-1.xcresult", root / "result-2.xcresult"):
+        leftovers.extend(path for path in directory.rglob("pair-qr-*") if path.is_file())
+for bundle in (root / "result-1.xcresult", root / "result-2.xcresult", root / "result-3.xcresult"):
     if bundle.exists():
         raise SystemExit("a result bundle was still on disk")
 if leftovers:

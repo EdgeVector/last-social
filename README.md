@@ -184,5 +184,33 @@ on `workflow_dispatch`, and on pull requests to `main`. It caches the finished
 FFI outputs by the LastDB pin and the build script, and skips Rust and cargo
 on a hit. QR pairing is part B.
 
+**M2, part B. Pair the phone with your node.** On your node run:
+
+```sh
+lastdb pair qr            # the phone stays paired for 30 days
+lastdb pair qr --for 7d   # or choose up to 365d
+```
+
+In the app, tap "Pair with my node" and scan the code. The code is valid for
+5 minutes and works once. Treat it like your recovery phrase, and do not
+share or photograph it. The scan copies your node identity onto the phone, which
+is the one documented exception to "the seed stays on the node". The phone
+keeps the seed in the Keychain (this device only, never in a backup) and
+becomes a paired device of your node: it has its own device id and syncs
+Family and Friends through your cloud log and the relay. No central server
+holds your data.
+
+The pairing ends at the time the code set. After that LastDB on the phone
+refuses to open the paired home and deletes it, and the app deletes the
+Keychain seed. There is no revoke. To pair again, show a new code. The CLI
+waits until the phone takes the code, and deletes the code from the mailbox
+if it expires first.
+
+The proof: install 1 sets up a node and posts a photo. The host's `lastdb pair
+qr` shows a code for that node, using a loopback mailbox. A fresh install on the
+same simulator (app removed, Keychain reset) scans it and gets the same Family,
+Friends, and feed with a new device id. Opening it after its end time deletes
+the paired home and the seed. The pairing secret is never printed.
+
 Mailbox invites are a later milestone. People documents that design. This
 version does not ask for the mailbox extension.
