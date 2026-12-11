@@ -28,7 +28,7 @@ jobs:
   proof:
     name: Simulator proof
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -68,11 +68,9 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
             --target aarch64-apple-ios-sim --target aarch64-apple-ios
           rustup default "$RUST_TOOLCHAIN"
-      - name: Show Xcode
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          xcrun --sdk iphonesimulator --show-sdk-path
+      # A new pin falls back to the newest cargo build of an older pin. Cargo
+      # rebuilds the LastDB crates (new checkout, new mtimes) and reuses every
+      # registry crate, which is most of the compile time.
       - name: Restore the cargo build
         id: cache
         if: steps.outputs.outputs.cache-hit != 'true'
@@ -83,14 +81,19 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ios/build/target
+            ios/build/target-host
           key: ios-lastdb-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.pin }}
+          restore-keys: |
+            ios-lastdb-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
       - name: Build the XCFramework
         if: steps.outputs.outputs.cache-hit != 'true'
         env:
           LAST_SOCIAL_DEVICE_SLICE: "0"
         run: ios/scripts/build-xcframework.sh
+      # Only main saves the cargo build: a pull request reads main's caches, and
+      # its own repeat runs hit the FFI outputs below.
       - name: Save the cargo build
-        if: steps.outputs.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && steps.outputs.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -98,6 +101,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ios/build/target
+            ios/build/target-host
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Save the FFI outputs
         if: steps.outputs.outputs.cache-hit != 'true'
@@ -113,6 +117,11 @@ jobs:
       # This job does not upload files. proof.sh deletes the recovery-phrase
       # file as soon as the restore has read it, and deletes the local
       # result bundles before this job can finish. The phrase is not logged.
+      - name: Show Xcode
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-path
       - name: Prove setup and restore
-        timeout-minutes: 15
+        timeout-minutes: 10
         run: ios/scripts/proof.sh

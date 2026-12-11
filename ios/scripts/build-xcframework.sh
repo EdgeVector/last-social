@@ -51,6 +51,58 @@ SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 TARGET_MODE="${LAST_SOCIAL_TARGET:-simulator}"
 
+# Host work runs beside the iOS build, in its own target directory, so the two
+# do not wait on one cargo lock: a standalone UniFFI CLI (it reads the library's
+# metadata, so it needs no host build of LastDB), then the loopback relay and the
+# node CLI that the simulator proof uses. The device-release build needs only
+# the UniFFI CLI.
+UNIFFI=$(awk '/^name = "uniffi"$/ { getline; gsub(/version = |"/, ""); print; exit }' "$SRC/Cargo.lock")
+if [[ -z "$UNIFFI" ]]; then
+  echo "Cargo.lock names no uniffi version"
+  exit 1
+fi
+TOOL="$BUILD/uniffi-cli"
+mkdir -p "$TOOL/src"
+cat > "$TOOL/Cargo.toml" << EOF
+[package]
+name = "uniffi-cli"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+
+[dependencies]
+uniffi = { version = "=$UNIFFI", features = ["cli"] }
+
+[workspace]
+EOF
+printf 'fn main() {\n    uniffi::uniffi_bindgen_main();\n}\n' > "$TOOL/src/main.rs"
+# LastDB's lock file pins the versions the CLI shares with it; cargo drops the rest.
+cp "$SRC/Cargo.lock" "$TOOL/Cargo.lock"
+HOST_TARGET="$BUILD/target-host"
+HOST_LOG="$BUILD/host-build.log"
+(
+  set -e
+  unset SDKROOT
+  CARGO_TARGET_DIR="$HOST_TARGET" cargo build --manifest-path "$TOOL/Cargo.toml" --bin uniffi-bindgen
+  if [[ "$TARGET_MODE" != "device-release" ]]; then
+    CARGO_TARGET_DIR="$HOST_TARGET" cargo build -p reference_relay --locked --bin reference_relay
+    CARGO_TARGET_DIR="$HOST_TARGET" cargo build -p lastdb_node --locked --bin lastdb
+  fi
+) > "$HOST_LOG" 2>&1 &
+HOST_PID=$!
+wait_host() {
+  if ! wait "$HOST_PID"; then
+    tail -n 80 "$HOST_LOG"
+    echo "the host build failed"
+    exit 1
+  fi
+  grep -E 'Finished|warning: unused' "$HOST_LOG" || true
+}
+
 if [[ "$TARGET_MODE" == "device-release" ]]; then
   SDKROOT="$IOS_SDK" cargo build -p lastdb_ffi --features embedded --locked --release --target aarch64-apple-ios
   # The bindings below are generated from this library.
@@ -86,10 +138,11 @@ else
   echo "aarch64-apple-ios static library was not built; the proof uses the simulator slice"
 fi
 
+wait_host
 SWIFT="$BUILD/swift"
 rm -rf "$SWIFT"
 mkdir -p "$SWIFT"
-cargo run -p lastdb_ffi --bin uniffi-bindgen --features bindgen --locked -- \
+"$HOST_TARGET/debug/uniffi-bindgen" \
   generate --language swift --out-dir "$SWIFT" --no-format \
   "$SIM_LIB"
 if [[ ! -s "$SWIFT/lastdb_ffi.swift" ]]; then
@@ -194,23 +247,18 @@ if [[ ! -s "$SLICE" ]]; then
 fi
 ln -sfn "$SLICE" "$BUILD/liblastdb_ffi-sim.a"
 echo "XCFramework $XC"
-cargo build -p reference_relay --locked --bin reference_relay
-if [[ ! -s "$CARGO_TARGET_DIR/debug/reference_relay" ]]; then
-  echo "the loopback relay was not built"
-  exit 1
-fi
-# The finished tools sit in ios/build/bin, outside the cargo tree, so CI can
-# cache the outputs alone and skip cargo when the pin did not move.
+# The host tools were built beside the iOS library. They sit in ios/build/bin,
+# outside the cargo tree, so CI can cache the outputs alone and skip cargo when
+# the pin did not move. The node CLI shows the pairing QR code (`lastdb pair qr`).
 mkdir -p "$BUILD/bin"
-cp "$CARGO_TARGET_DIR/debug/reference_relay" "$BUILD/bin/reference_relay"
+for tool in reference_relay lastdb; do
+  if [[ ! -s "$HOST_TARGET/debug/$tool" ]]; then
+    echo "the host build did not leave $tool"
+    exit 1
+  fi
+  cp "$HOST_TARGET/debug/$tool" "$BUILD/bin/$tool"
+done
 echo "reference relay $BUILD/bin/reference_relay"
-# The node CLI shows the pairing QR code in the proof (`lastdb pair qr`).
-cargo build -p lastdb_node --locked --bin lastdb
-if [[ ! -s "$CARGO_TARGET_DIR/debug/lastdb" ]]; then
-  echo "the lastdb CLI was not built"
-  exit 1
-fi
-cp "$CARGO_TARGET_DIR/debug/lastdb" "$BUILD/bin/lastdb"
 echo "lastdb CLI $BUILD/bin/lastdb"
 if [[ -n "$DEVICE_LIB" ]]; then
   echo "device slice: unsigned aarch64-apple-ios"
