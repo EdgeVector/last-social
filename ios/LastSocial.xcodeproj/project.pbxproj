@@ -11,6 +11,8 @@
 		A20000000000000000000011 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* RootView.swift */; };
 		A20000000000000000000012 /* PhoneSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* PhoneSession.swift */; };
 		A20000000000000000000013 /* PhotoDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* PhotoDraft.swift */; };
+		A20000000000000000000018 /* Feed.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* Feed.swift */; };
+		A20000000000000000000019 /* FeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* FeedView.swift */; };
 		A20000000000000000000014 /* lastdb_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* lastdb_ffi.swift */; };
 		A20000000000000000000015 /* Proof.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* Proof.swift */; };
 		A20000000000000000000016 /* last-social-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* last-social-v1.json */; };
@@ -34,6 +36,8 @@
 		A10000000000000000000011 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* PhoneSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSession.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* PhotoDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoDraft.swift; sourceTree = "<group>"; };
+		A10000000000000000000018 /* Feed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feed.swift; sourceTree = "<group>"; };
+		A10000000000000000000019 /* FeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedView.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* lastdb_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = lastdb_ffi.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* Proof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Proof.swift; sourceTree = "<group>"; };
 		A10000000000000000000016 /* last-social-v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "last-social-v1.json"; sourceTree = "<group>"; };
@@ -75,6 +79,8 @@
 				A10000000000000000000011 /* RootView.swift */,
 				A10000000000000000000012 /* PhoneSession.swift */,
 				A10000000000000000000013 /* PhotoDraft.swift */,
+				A10000000000000000000018 /* Feed.swift */,
+				A10000000000000000000019 /* FeedView.swift */,
 				A10000000000000000000016 /* last-social-v1.json */,
 				A10000000000000000000017 /* Assets.xcassets */,
 			);
@@ -190,6 +196,8 @@
 				A20000000000000000000011 /* RootView.swift in Sources */,
 				A20000000000000000000012 /* PhoneSession.swift in Sources */,
 				A20000000000000000000013 /* PhotoDraft.swift in Sources */,
+				A20000000000000000000018 /* Feed.swift in Sources */,
+				A20000000000000000000019 /* FeedView.swift in Sources */,
 				A20000000000000000000014 /* lastdb_ffi.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
