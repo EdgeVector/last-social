@@ -40,8 +40,17 @@ print((prefer or phones)[-1]["identifier"])
 echo "runtime $RUNTIME"
 echo "device $DEVICE"
 
-UDID=$(xcrun simctl create "Last Social" "$DEVICE" "$RUNTIME")
-printf '%s\n' "$UDID" >"$BUILD/simulators"
+# `boot-simulators.sh create` only creates the simulator, so the app can build
+# for it before the boot loads the runner. A later call boots that one.
+UDID=$(head -n 1 "$BUILD/simulators" 2>/dev/null || true)
+if [[ -z "$UDID" ]]; then
+  UDID=$(xcrun simctl create "Last Social" "$DEVICE" "$RUNTIME")
+  printf '%s\n' "$UDID" >"$BUILD/simulators"
+fi
+if [[ "${1:-}" == "create" ]]; then
+  echo "simulator $UDID (not booted)"
+  exit 0
+fi
 xcrun simctl boot "$UDID"
 # The first app launch on a new simulator is slow. Launch Settings now, in
 # the background, so the proof's first test does not pay for it.
