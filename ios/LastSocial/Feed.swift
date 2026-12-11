@@ -32,6 +32,10 @@ struct FeedProof: Codable, Equatable, Sendable {
     var reactionRead: Bool
     var commentDeleted: Bool
     var secondDeleteFound: Bool
+    /// Diagnostics: the spool held the comment before the sync, and what the
+    /// turns after the comment returned (Family, Friends, other).
+    var spoolPendingAfterComment: Bool
+    var afterCommentTurns: [String]
 
     enum CodingKeys: String, CodingKey {
         case firstChangedFamily = "first_changed_family"
@@ -41,6 +45,8 @@ struct FeedProof: Codable, Equatable, Sendable {
         case reactionRead = "reaction_read"
         case commentDeleted = "comment_deleted"
         case secondDeleteFound = "second_delete_found"
+        case spoolPendingAfterComment = "spool_pending_after_comment"
+        case afterCommentTurns = "after_comment_turns"
     }
 }
 
@@ -273,7 +279,13 @@ extension PhoneSession {
         }
         let range = try feed.comment(on: post, text: "A synthetic comment.")
         try feed.react(to: post, kind: "love")
-        let afterComment = try feed.sync()
+        let spoolPending = try redacted { try feed.node.spoolPending() }
+        var turns: [String] = []
+        var afterComment: [String] = []
+        for _ in 0..<3 where !afterComment.contains(family.id) {
+            afterComment = try feed.sync()
+            turns.append(afterComment.map { $0 == family.id ? "family" : "other" }.joined(separator: ","))
+        }
         post = try feed.load(family).first(where: { $0.postId == post.postId }) ?? post
         let commentRead = post.comments.contains { $0.range == range && $0.text == "A synthetic comment." }
         let reactionRead = post.reactions["love"] == 1 && post.mine == "love"
@@ -292,7 +304,9 @@ extension PhoneSession {
             commentRead: commentRead,
             reactionRead: reactionRead,
             commentDeleted: gone,
-            secondDeleteFound: again
+            secondDeleteFound: again,
+            spoolPendingAfterComment: spoolPending,
+            afterCommentTurns: turns
         )
         let data = try JSONEncoder().encode(proof)
         try data.write(to: feedProofURL(), options: .atomic)

@@ -531,6 +531,7 @@ except urllib.error.HTTPError as error:
     if error.code != 404:
         raise SystemExit(f"mailbox read after pairing: HTTP {error.code}")
 feed = json.loads((build / "feed-proof.json").read_text())
+print(f"feed diagnostics: spool_pending_after_comment={feed.pop('spool_pending_after_comment', None)} after_comment_turns={feed.pop('after_comment_turns', None)}")
 want = {
     "first_changed_family": True,
     "quiet_turn_skipped_all": True,
