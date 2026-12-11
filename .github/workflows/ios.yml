@@ -28,15 +28,14 @@ jobs:
   proof:
     name: Simulator proof
     runs-on: macos-latest
-    timeout-minutes: 20
+    # A run on a warm cache, also after a LastDB pin change, takes under 10
+    # minutes. A cold run (new toolchain or cache layout) builds every crate
+    # once and saves the cache from main; give it room to finish.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A new simulator boots slowly the first time. Start the boot now so it
-      # runs while the LastDB outputs restore.
-      - name: Start the simulator
-        run: ios/scripts/boot-simulators.sh
       # The finished FFI outputs are keyed by the LastDB pin and the build
       # script. A hit skips Rust and cargo. Cargo cannot reuse its own
       # cache for the LastDB crates, because a fresh checkout has new mtimes.
@@ -61,6 +60,22 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
+      # A new simulator boots slowly the first time. Start the boot after the
+      # two quick cache steps (under its load they took a minute) and let it
+      # run while Rust installs and cargo builds.
+      - name: Start the simulator
+        run: ios/scripts/boot-simulators.sh
+      # The toolchain download took from 48 s to 4 min on different runners, so
+      # the toolchain is cached by its version. Only main saves it.
+      - name: Restore the Rust toolchain
+        id: rust
+        if: steps.outputs.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+          key: ios-rust-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-sim-device
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
@@ -68,6 +83,14 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
             --target aarch64-apple-ios-sim --target aarch64-apple-ios
           rustup default "$RUST_TOOLCHAIN"
+      - name: Save the Rust toolchain
+        if: github.event_name != 'pull_request' && steps.outputs.outputs.cache-hit != 'true' && steps.rust.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+          key: ${{ steps.rust.outputs.cache-primary-key }}
       # A new pin falls back to the newest cargo build of an older pin. Cargo
       # rebuilds the LastDB crates (new checkout, new mtimes) and reuses every
       # registry crate, which is most of the compile time.
@@ -89,6 +112,7 @@ jobs:
         if: steps.outputs.outputs.cache-hit != 'true'
         env:
           LAST_SOCIAL_DEVICE_SLICE: "0"
+          LAST_SOCIAL_PREBUILD_APP: "1"
         run: ios/scripts/build-xcframework.sh
       # Only main saves the cargo build: a pull request reads main's caches, and
       # its own repeat runs hit the FFI outputs below.
