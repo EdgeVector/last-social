@@ -60,30 +60,15 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
-      # Create the simulator now; boot it later. A booting simulator loads the
-      # 3-core runner for minutes, and the first xcodebuild under that load took
-      # up to 4 minutes to start.
-      - name: Create the simulator
-        run: ios/scripts/boot-simulators.sh create
-      # On an outputs hit there is no cargo build, so the app builds first, on an
-      # unloaded runner, and the simulator boots after it.
+      # The new simulator's first boot and first app launch take about 6
+      # minutes on the 3-core runner, longer than anything else in the job, so
+      # the boot starts as soon as the outputs restore. Everything after it
+      # (the app build on a hit, Rust and cargo on a miss) runs beside it.
+      - name: Start the simulator
+        run: ios/scripts/boot-simulators.sh
       - name: Build the app
         if: steps.outputs.outputs.cache-hit == 'true'
         run: ios/scripts/build-app.sh
-      # On a miss the boot runs while Rust installs and cargo builds.
-      - name: Start the simulator
-        run: ios/scripts/boot-simulators.sh
-      # The toolchain download took from 48 s to 4 min on different runners, so
-      # the toolchain is cached by its version. Only main saves it.
-      - name: Restore the Rust toolchain
-        id: rust
-        if: steps.outputs.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-          key: ios-rust-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-sim-device
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
@@ -91,14 +76,6 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
             --target aarch64-apple-ios-sim --target aarch64-apple-ios
           rustup default "$RUST_TOOLCHAIN"
-      - name: Save the Rust toolchain
-        if: github.event_name != 'pull_request' && steps.outputs.outputs.cache-hit != 'true' && steps.rust.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-          key: ${{ steps.rust.outputs.cache-primary-key }}
       # A new pin falls back to the newest cargo build of an older pin. Cargo
       # rebuilds the LastDB crates (new checkout, new mtimes) and reuses every
       # registry crate, which is most of the compile time.
@@ -149,11 +126,6 @@ jobs:
       # This job does not upload files. proof.sh deletes the recovery-phrase
       # file as soon as the restore has read it, and deletes the local
       # result bundles before this job can finish. The phrase is not logged.
-      - name: Show Xcode
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          xcrun --sdk iphonesimulator --show-sdk-path
       - name: Prove setup and restore
         timeout-minutes: 10
         run: ios/scripts/proof.sh

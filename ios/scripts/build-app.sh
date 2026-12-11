@@ -8,6 +8,7 @@ set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 BUILD="$ROOT/ios/build"
 UDID=$(head -n 1 "$BUILD/simulators")
+echo "Xcode at $(xcode-select -p)"
 xcodebuild build-for-testing \
   -project "$ROOT/ios/LastSocial.xcodeproj" \
   -scheme LastSocial \
