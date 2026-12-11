@@ -268,7 +268,9 @@ extension PhoneSession {
         // The first turn learns the relay revision and the second the versions;
         // a later quiet turn skips every database.
         var quiet = false
-        for _ in 0..<8 where !quiet {
+        var quietAfter = 0
+        for _ in 0..<20 where !quiet {
+            quietAfter += 1
             quiet = try feed.sync().isEmpty
         }
         guard var post = try feed.load(family).first else {
@@ -301,7 +303,7 @@ extension PhoneSession {
             reactionRead: reactionRead,
             commentDeleted: gone,
             secondDeleteFound: again,
-            afterCommentTurns: turns
+            afterCommentTurns: turns + ["quiet after \(quietAfter) turns"]
         )
         let data = try JSONEncoder().encode(proof)
         try data.write(to: feedProofURL(), options: .atomic)
