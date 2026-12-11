@@ -13,7 +13,7 @@ set -euo pipefail
 timed() {
   local start=$SECONDS
   "$@"
-  echo "took $((SECONDS - start)) s: ${*:2:3}"
+  echo "took $((SECONDS - start)) s: ${*:2:3}" >&2
 }
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
