@@ -93,7 +93,7 @@ struct FeedView: View {
         busy = true
         defer { busy = false }
         do {
-            let opened = try await Task.detached { try FeedNode.openCurrent() }.value
+            let opened = try await Task.detached { try PhoneSession.onCoreStack { try FeedNode.openCurrent() } }.value
             guard let opened else {
                 errorText = "Set up, restore, or pair this phone first."
                 return
@@ -110,11 +110,13 @@ struct FeedView: View {
         let snapshot = posts
         do {
             posts = try await Task.detached {
-                var next = snapshot
-                // Open what contacts posted first, so a database joined now loads this turn.
-                _ = try? Sharing(node: feed.node, stateURL: Sharing.stateURL(for: feed.nodeKey)).poll()
-                _ = try feed.refresh(&next)
-                return next
+                try PhoneSession.onCoreStack { () throws -> [String: [FeedPost]] in
+                    var next = snapshot
+                    // Open what contacts posted first, so a database joined now loads this turn.
+                    _ = try? Sharing(node: feed.node, stateURL: Sharing.stateURL(for: feed.nodeKey)).poll()
+                    _ = try feed.refresh(&next)
+                    return next
+                }
             }.value
             errorText = nil
         } catch {
@@ -127,7 +129,7 @@ struct FeedView: View {
         guard let feed else { return }
         Task {
             do {
-                try await Task.detached { try work(feed) }.value
+                try await Task.detached { try PhoneSession.onCoreStack { try work(feed) } }.value
                 await refresh()
             } catch {
                 errorText = PhoneSession.redact(error.localizedDescription)

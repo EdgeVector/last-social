@@ -38,6 +38,10 @@ extension PhoneSession {
     /// the read link; the friend joins, reads the post and comments; this node accepts the
     /// comment and then deletes it, and the friend sees it gone.
     static func proveSharing() throws -> SharingProof {
+        try onCoreStack { try proveSharingOnCoreStack() }
+    }
+
+    private static func proveSharingOnCoreStack() throws -> SharingProof {
         guard let owner = try FeedNode.openCurrent() else {
             throw PhoneError("this phone has no node to share from")
         }

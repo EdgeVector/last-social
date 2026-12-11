@@ -555,7 +555,9 @@ final class PhoneSession: @unchecked Sendable {
     /// runner's main thread the same call also stops the runner from
     /// answering, so xcodebuild treats the still-running restore as a crash.
     /// The main thread keeps its run loop alive until the core thread finishes.
-    private static func onCoreStack<T>(_ work: @escaping () throws -> T) throws -> T {
+    /// Run core work on a thread with a 64 MiB stack. Opening a node, a grant and a sync
+    /// turn need more stack than a default thread or a Swift task has.
+    static func onCoreStack<T>(_ work: @escaping () throws -> T) throws -> T {
         let slot = CoreStackBox<T>()
         let finished = DispatchSemaphore(value: 0)
         let thread = Thread {

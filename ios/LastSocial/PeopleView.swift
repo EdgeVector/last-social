@@ -155,8 +155,10 @@ struct PeopleView: View {
         defer { busy = false }
         do {
             let opened = try await Task.detached { () -> (FeedNode, Sharing)? in
-                guard let feed = try FeedNode.openCurrent() else { return nil }
-                return (feed, try Sharing(node: feed.node, stateURL: Sharing.stateURL(for: feed.nodeKey)))
+                try PhoneSession.onCoreStack { () -> (FeedNode, Sharing)? in
+                    guard let feed = try FeedNode.openCurrent() else { return nil }
+                    return (feed, try Sharing(node: feed.node, stateURL: Sharing.stateURL(for: feed.nodeKey)))
+                }
             }.value
             guard let opened else {
                 errorText = "Set up, restore, or pair this phone first."
@@ -179,8 +181,10 @@ struct PeopleView: View {
         Task {
             do {
                 let next = try await Task.detached { () -> SharingState in
-                    try work(sharing)
-                    return sharing.state
+                    try PhoneSession.onCoreStack { () throws -> SharingState in
+                        try work(sharing)
+                        return sharing.state
+                    }
                 }.value
                 state = next
                 errorText = nil
