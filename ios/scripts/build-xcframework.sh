@@ -1,6 +1,11 @@
 #!/bin/bash
 # Build lastdb_ffi as an XCFramework from the pinned LastDB commit.
 # The simulator slice is what the app links. The device slice is unsigned and optional.
+#
+# LAST_SOCIAL_TARGET=device-release builds only the release library for
+# aarch64-apple-ios, as ios/build/liblastdb_ffi-device.a, with the Swift
+# bindings. The TestFlight archive links it. It skips the simulator slice,
+# the relay and the CLI.
 
 set -euo pipefail
 
@@ -44,17 +49,33 @@ rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 
 SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+TARGET_MODE="${LAST_SOCIAL_TARGET:-simulator}"
 
-SDKROOT="$SIM_SDK" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
-SIM_LIB="$CARGO_TARGET_DIR/aarch64-apple-ios-sim/debug/liblastdb_ffi.a"
-if [[ ! -s "$SIM_LIB" ]]; then
-  echo "the simulator static library is missing"
+if [[ "$TARGET_MODE" == "device-release" ]]; then
+  SDKROOT="$IOS_SDK" cargo build -p lastdb_ffi --features embedded --locked --release --target aarch64-apple-ios
+  # The bindings below are generated from this library.
+  SIM_LIB="$CARGO_TARGET_DIR/aarch64-apple-ios/release/liblastdb_ffi.a"
+  if [[ ! -s "$SIM_LIB" ]]; then
+    echo "the device static library is missing"
+    exit 1
+  fi
+elif [[ "$TARGET_MODE" == "simulator" ]]; then
+  SDKROOT="$SIM_SDK" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
+  SIM_LIB="$CARGO_TARGET_DIR/aarch64-apple-ios-sim/debug/liblastdb_ffi.a"
+  if [[ ! -s "$SIM_LIB" ]]; then
+    echo "the simulator static library is missing"
+    exit 1
+  fi
+else
+  echo "LAST_SOCIAL_TARGET is simulator or device-release"
   exit 1
 fi
 
 DEVICE_LIB=""
 # LAST_SOCIAL_DEVICE_SLICE=0 skips the device slice. The simulator proof does not link it.
-if [[ "${LAST_SOCIAL_DEVICE_SLICE:-1}" == "0" ]]; then
+if [[ "$TARGET_MODE" == "device-release" ]]; then
+  echo "device-release: the simulator XCFramework is not built"
+elif [[ "${LAST_SOCIAL_DEVICE_SLICE:-1}" == "0" ]]; then
   echo "device slice skipped"
 elif SDKROOT="$IOS_SDK" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios; then
   DEVICE_LIB="$CARGO_TARGET_DIR/aarch64-apple-ios/debug/liblastdb_ffi.a"
@@ -144,6 +165,12 @@ fi
 # One map only. A second copy of the same module makes the Swift import fail.
 find "$SWIFT" -maxdepth 1 -name '*.modulemap' ! -name 'module.modulemap' -delete
 echo "Swift bindings generated"
+
+if [[ "$TARGET_MODE" == "device-release" ]]; then
+  cp "$SIM_LIB" "$BUILD/liblastdb_ffi-device.a"
+  echo "device library $BUILD/liblastdb_ffi-device.a"
+  exit 0
+fi
 
 HEADERS="$BUILD/headers"
 rm -rf "$HEADERS"
