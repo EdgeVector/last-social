@@ -9,6 +9,13 @@
 
 set -euo pipefail
 
+# Print how long one step took, so a slow step shows in the CI log.
+timed() {
+  local start=$SECONDS
+  "$@"
+  echo "took $((SECONDS - start)) s: ${*:2:3}"
+}
+
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 BUILD="$ROOT/ios/build"
 LIB="$BUILD/liblastdb_ffi-sim.a"
@@ -350,7 +357,7 @@ UDID1=$(sed -n '1p' "$BUILD/simulators")
 UDID2="$UDID1"
 rm -f "$BUILD/simulators"
 echo "simulator $UDID1"
-xcrun simctl bootstatus "$UDID1" -b >/dev/null
+timed xcrun simctl bootstatus "$UDID1" -b >/dev/null
 
 set_scheme "$RELAY_URL" "" ""
 run_test 1 "$UDID1" testSetupPhone
@@ -379,7 +386,9 @@ if [[ ! -s "$SIM1_DATA/Library/Application Support/LastSocial/node/identity.key"
   echo "install 1 has no node home to pair from"
   exit 1
 fi
+echo "at $SECONDS s: terminate"
 xcrun simctl terminate "$UDID1" com.edgevector.lastsocial >/dev/null 2>&1 || true
+echo "at $SECONDS s: terminated"
 rm -rf "$BUILD/owner-node"
 cp -R "$SIM1_DATA/Library/Application Support/LastSocial/node" "$BUILD/owner-node"
 chmod -R go-rwx "$BUILD/owner-node"
@@ -424,6 +433,7 @@ if [[ "$PAIR_READY" != "ok" ]]; then
   exit 1
 fi
 echo "pairing code shown"
+echo "at $SECONDS s: code shown"
 
 rm -f "$BUILD/phrase.port"
 python3 - "$BUILD/phrase-handoff" "$BUILD/phrase.port" << 'PY'
@@ -459,9 +469,11 @@ fi
 
 # A fresh install: the app container, and with it the node home and the
 # device id, goes away with the app. The Keychain is reset as well.
+echo "at $SECONDS s: terminate"
 xcrun simctl terminate "$UDID2" com.edgevector.lastsocial >/dev/null 2>&1 || true
-xcrun simctl uninstall "$UDID2" com.edgevector.lastsocial
-xcrun simctl keychain "$UDID2" reset
+echo "at $SECONDS s: terminated"
+timed xcrun simctl uninstall "$UDID2" com.edgevector.lastsocial
+timed xcrun simctl keychain "$UDID2" reset
 set_scheme "$RELAY_URL" "$PHRASE_PORT" "$DATABASE_IDS"
 find "$BUILD/DerivedData" -name '*.xctestrun' -delete
 APP=$(find "$BUILD/DerivedData/Build/Products" -path '*Debug-iphonesimulator/LastSocial.app' -type d -print -quit)
@@ -469,7 +481,7 @@ if [[ -z "$APP" ]]; then
   echo "the simulator app was not built"
   exit 1
 fi
-xcrun simctl install "$UDID2" "$APP"
+timed xcrun simctl install "$UDID2" "$APP"
 DATA=$(xcrun simctl get_app_container "$UDID2" com.edgevector.lastsocial data)
 mkdir -p "$DATA/Library/Application Support/LastSocial"
 cp "$BUILD/phrase-handoff" "$DATA/Library/Application Support/LastSocial/phrase-handoff"
@@ -483,7 +495,7 @@ path = pathlib.Path(sys.argv[2])
 path.write_text(json.dumps({"family": row["family_id"], "friends": row["friends_id"]}), encoding="utf-8")
 path.chmod(0o600)
 PY
-xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_RELAY_URL "$RELAY_URL" || true
+timed xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_RELAY_URL "$RELAY_URL" || true
 xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_PHRASE_PORT "$PHRASE_PORT" || true
 xcrun simctl spawn "$UDID2" launchctl setenv LAST_SOCIAL_DATABASE_IDS "$DATABASE_IDS" || true
 run_test 2 "$UDID2" testRestoredPhone
