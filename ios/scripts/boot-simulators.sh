@@ -46,4 +46,7 @@ xcrun simctl boot "$UDID"
 # The first app launch on a new simulator is slow. Launch Settings now, in
 # the background, so the proof's first test does not pay for it.
 nohup xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null 2>&1 &
+# The first xcodebuild on a runner spends a minute or more on first-launch
+# work. Start it now so it overlaps the cargo build.
+nohup xcodebuild -version >/dev/null 2>&1 &
 echo "simulator $UDID"

@@ -4,6 +4,11 @@ name: CodeQL
 # Swift app: its LastDB bindings exist only after the Rust FFI build. The
 # Swift job restores the FFI outputs the iOS simulator job caches (same key),
 # builds them on a miss, and builds the app for the simulator under CodeQL.
+#
+# Pull requests and pushes scan Actions and Python, which finish in about a
+# minute. The Swift scan takes about 25 minutes on a free macOS runner, most
+# of it in CodeQL's Swift extractor, so it runs on the weekly schedule and on
+# a manual run, outside the 10-minute CI budget.
 
 on:
   pull_request:
@@ -31,11 +36,11 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.language == 'swift' && 'macos-latest' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, python, swift]
+        language: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["actions","python","swift"]' || '["actions","python"]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
