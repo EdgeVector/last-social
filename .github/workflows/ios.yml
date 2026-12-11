@@ -60,9 +60,17 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
-      # A new simulator boots slowly the first time. Start the boot after the
-      # two quick cache steps (under its load they took a minute) and let it
-      # run while Rust installs and cargo builds.
+      # Create the simulator now; boot it later. A booting simulator loads the
+      # 3-core runner for minutes, and the first xcodebuild under that load took
+      # up to 4 minutes to start.
+      - name: Create the simulator
+        run: ios/scripts/boot-simulators.sh create
+      # On an outputs hit there is no cargo build, so the app builds first, on an
+      # unloaded runner, and the simulator boots after it.
+      - name: Build the app
+        if: steps.outputs.outputs.cache-hit == 'true'
+        run: ios/scripts/build-app.sh
+      # On a miss the boot runs while Rust installs and cargo builds.
       - name: Start the simulator
         run: ios/scripts/boot-simulators.sh
       # The toolchain download took from 48 s to 4 min on different runners, so
