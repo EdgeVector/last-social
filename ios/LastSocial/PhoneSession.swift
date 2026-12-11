@@ -424,7 +424,7 @@ final class PhoneSession: @unchecked Sendable {
         )
     }
 
-    private static func homeURL(create: Bool) throws -> URL {
+    static func homeURL(create: Bool) throws -> URL {
         let home = try supportRoot().appendingPathComponent("node", isDirectory: true)
         if create {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -497,7 +497,7 @@ final class PhoneSession: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    private static func jsonObject(_ fields: [String: Any]) throws -> String {
+    static func jsonObject(_ fields: [String: Any]) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
         guard let text = String(data: data, encoding: .utf8) else {
             throw PhoneError("a record could not be encoded")
@@ -528,13 +528,13 @@ final class PhoneSession: @unchecked Sendable {
         }
     }
 
-    private static func timestamp() -> String {
+    static func timestamp() -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.string(from: Date())
     }
 
-    private static func uuid7() -> String {
+    static func uuid7() -> String {
         var bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max) }
         let ms = UInt64(Date().timeIntervalSince1970 * 1000)
         bytes[0] = UInt8((ms >> 40) & 0xff)
@@ -586,7 +586,7 @@ final class PhoneSession: @unchecked Sendable {
         }
     }
 
-    private static func redacted<T>(_ body: () throws -> T) throws -> T {
+    static func redacted<T>(_ body: () throws -> T) throws -> T {
         do {
             return try body()
         } catch let error as PhoneError {

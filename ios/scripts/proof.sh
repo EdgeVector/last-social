@@ -516,6 +516,7 @@ if [[ "$PAIR_STATUS" -ne 0 ]]; then
 fi
 copy_tree_file "$UDID2" proof-result.json "$BUILD/proof-3.json"
 copy_tree_file "$UDID2" pair-ended.json "$BUILD/pair-ended.json"
+copy_tree_file "$UDID2" feed-proof.json "$BUILD/feed-proof.json"
 python3 - "$BUILD" "$MAILBOX_URL" << 'PY'
 import json, pathlib, sys, urllib.error, urllib.request
 build, mailbox = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -529,6 +530,18 @@ try:
 except urllib.error.HTTPError as error:
     if error.code != 404:
         raise SystemExit(f"mailbox read after pairing: HTTP {error.code}")
+feed = json.loads((build / "feed-proof.json").read_text())
+want = {
+    "first_changed_family": True,
+    "quiet_turn_skipped_all": True,
+    "changed_after_comment": True,
+    "comment_read": True,
+    "reaction_read": True,
+    "comment_deleted": True,
+    "second_delete_found": False,
+}
+if feed != want:
+    raise SystemExit(f"the feed proof failed: {feed!r}")
 ended = json.loads((build / "pair-ended.json").read_text())
 if ended != {"paired_home_deleted": True, "paired_seed_deleted": True}:
     raise SystemExit(f"the ended pairing was not wiped: {ended!r}")
@@ -585,6 +598,7 @@ if abs(lifetime - 2 * 3600 * 1000) > 5000:
     raise SystemExit(f"the pairing lifetime is {lifetime} ms, not 2 hours")
 print(f"(d) install 3 paired by scanning `lastdb pair qr` for node {shown['fingerprint']}: same Family, Friends, and feed, device {paired['device_id']}")
 print("(e) at the pairing end the core deleted the paired home and the app deleted the Keychain seed")
+print("(f) feed: the relay reported Family changed, then a quiet turn skipped every database; a comment and a reaction read back, and the owner deleted the comment")
 print("ios proof: the pairing code opened once and its secret was not printed")
 PY
 

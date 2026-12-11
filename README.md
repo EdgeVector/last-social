@@ -212,6 +212,23 @@ same simulator (app removed, Keychain reset) scans it and gets the same Family,
 Friends, and feed with a new device id. Opening it after its end time deletes
 the paired home and the seed. The pairing secret is never printed.
 
+**Feed.** "Open Family and Friends" shows the posts of both databases with
+their comments and reactions (like, love, laugh). A comment is a
+`social/Comment` record and a reaction a `social/Reaction` record in the
+post's own database, keyed by `social/Post:<post id>`; the reaction's range is
+the reactor's node key, so each person has one. A member's comment or reaction
+arrives as a proposal, and the owner's node accepts it with no prompt. The
+owner deletes any comment with a swipe (`Node.deleteRecord`). Pull to refresh
+runs one sync turn with `Node.syncChanged`: one `log.changed` request asks the
+relay for the version of every database, the turn skips a database that did
+not change (for up to five minutes), and the feed reloads only the databases
+it names. A relay that does not serve `log.changed` syncs every database.
+
+The proof, on the paired install: the first turn reports Family changed, a
+later quiet turn skips every database, a comment and a reaction read back, the
+turn after the comment reports Family changed, and the owner's delete removes
+the comment.
+
 **TestFlight.** `.github/workflows/testflight.yml` runs after the iOS
 simulator proof passes on a push to `main`. It builds the release
 `aarch64-apple-ios` library (`LAST_SOCIAL_TARGET=device-release`), archives the

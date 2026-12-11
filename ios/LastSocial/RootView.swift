@@ -131,6 +131,10 @@ struct RootView: View {
             Text(postBody(setup.report))
                 .accessibilityIdentifier("feed-post")
             Text("The photo key is the SHA-256 of the original. The thumbnail has no GPS.")
+            NavigationLink("Open Family and Friends") {
+                FeedView()
+            }
+            .accessibilityIdentifier("open-feed")
         }
     }
 

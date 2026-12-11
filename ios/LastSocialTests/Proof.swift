@@ -96,6 +96,18 @@ final class ProofTests: XCTestCase {
         let reopened = try PhoneSession().openStoredPairing()
         XCTAssertEqual(reopened?.report.feed, report.feed)
 
+        // The feed: changed databases from the relay, a comment and a reaction,
+        // and the owner's delete.
+        let feed = try PhoneSession.proveFeed()
+        XCTAssertTrue(feed.firstChangedFamily)
+        XCTAssertTrue(feed.quietTurnSkippedAll)
+        XCTAssertTrue(feed.changedAfterComment)
+        XCTAssertTrue(feed.commentRead)
+        XCTAssertTrue(feed.reactionRead)
+        XCTAssertTrue(feed.commentDeleted)
+        XCTAssertFalse(feed.secondDeleteFound)
+        print("LAST_SOCIAL_PROOF feed")
+
         // The end: the core deletes the paired home and the app deletes the seed.
         let ended = try PhoneSession.proveEnded()
         XCTAssertTrue(ended.homeDeleted)
