@@ -1,5 +1,11 @@
 # Last Social
 
+**A family and friends app. Posts, photos, albums, comments and reactions, shared with the people you choose.**
+
+A [LastDB](https://lastdb.com) app. LastDB lets you build collaborative apps without running infrastructure.
+
+[All apps](https://lastdb.com/apps) · [Install LastDB](https://lastdb.com/docs/install) · [Build an app](https://lastdb.com/developer)
+
 Last Social is a family and friends app on [LastDB](https://github.com/EdgeVector/lastdb).
 It is the feed: posts, photos, albums, comments, and reactions, shared with the
 people you choose. The Family database and its `social/*` schemas come from
@@ -255,3 +261,11 @@ nothing. It checks that the device build compiles and links.
 
 Mailbox invites are a later milestone. People documents that design. This
 version does not ask for the mailbox extension.
+
+## Contributing
+
+Open issues and pull requests in this repository. LastDB's
+[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
+and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
+apply here too. Ask questions in
+[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).
