@@ -60,15 +60,19 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
-      # The new simulator's first boot and first app launch take about 6
-      # minutes on the 3-core runner, longer than anything else in the job, so
-      # the boot starts as soon as the outputs restore. Everything after it
-      # (the app build on a hit, Rust and cargo on a miss) runs beside it.
-      - name: Start the simulator
-        run: ios/scripts/boot-simulators.sh
+      # A simulator's first boot and first app launch take about 3 minutes on
+      # the 3-core runner even when nothing else runs (load average over 400),
+      # and anything run beside them slows both. On an outputs hit the app
+      # builds first (44 s alone, 510 s beside the boot), then the boot runs
+      # alone. On a miss the boot overlaps the Rust install and cargo build.
       - name: Build the app
         if: steps.outputs.outputs.cache-hit == 'true'
-        run: ios/scripts/build-app.sh
+        run: |
+          set -euo pipefail
+          ios/scripts/boot-simulators.sh create
+          ios/scripts/build-app.sh
+      - name: Start the simulator
+        run: ios/scripts/boot-simulators.sh
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
