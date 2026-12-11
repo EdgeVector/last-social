@@ -43,9 +43,12 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: macos-latest
-    timeout-minutes: 30
+    # No cache: this job holds the signing key, so it neither restores nor saves
+    # a cache. The release build runs in full each time.
+    timeout-minutes: 45
     steps:
       - name: Check the App Store Connect key
         id: key
@@ -71,45 +74,17 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - name: Cache keys
-        if: steps.key.outputs.ready == 'true'
-        id: keys
-        run: |
-          set -euo pipefail
-          pin=$(tr -d '[:space:]' < ios/LASTDB_SHA)
-          script=$(shasum -a 256 ios/scripts/build-xcframework.sh | cut -c1-16)
-          echo "pin=$pin" >> "$GITHUB_OUTPUT"
-          echo "outputs=$pin-$script" >> "$GITHUB_OUTPUT"
-      # The release library and its bindings, keyed by the pin and the build
-      # script. A hit skips Rust and cargo.
-      - name: Restore the device library
-        if: steps.key.outputs.ready == 'true'
-        id: outputs
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ios/build/swift
-            ios/build/liblastdb_ffi-device.a
-          key: ios-device-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
       - name: Install Rust
-        if: steps.key.outputs.ready == 'true' && steps.outputs.outputs.cache-hit != 'true'
+        if: steps.key.outputs.ready == 'true'
         run: |
           set -euo pipefail
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios
           rustup default "$RUST_TOOLCHAIN"
       - name: Build the device library
-        if: steps.key.outputs.ready == 'true' && steps.outputs.outputs.cache-hit != 'true'
+        if: steps.key.outputs.ready == 'true'
         env:
           LAST_SOCIAL_TARGET: device-release
         run: ios/scripts/build-xcframework.sh
-      - name: Save the device library
-        if: steps.key.outputs.ready == 'true' && steps.outputs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ios/build/swift
-            ios/build/liblastdb_ffi-device.a
-          key: ${{ steps.outputs.outputs.cache-primary-key }}
       - name: Archive, sign, and upload
         if: steps.key.outputs.ready == 'true'
         env:
