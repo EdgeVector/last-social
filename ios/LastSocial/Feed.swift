@@ -268,10 +268,16 @@ extension PhoneSession {
         // The first turn learns the relay revision and the second the versions;
         // a later quiet turn skips every database.
         var quiet = false
+        let label: (String) -> String = { id in
+            feed.databases.first(where: { $0.id == id }).map { $0.name == familyName ? "family" : "friends" } ?? "other"
+        }
+        var lastRan = ""
         var quietAfter = 0
         for _ in 0..<20 where !quiet {
             quietAfter += 1
-            quiet = try feed.sync().isEmpty
+            let ran = try feed.sync()
+            quiet = ran.isEmpty
+            lastRan = ran.map(label).joined(separator: ",")
         }
         guard var post = try feed.load(family).first else {
             throw PhoneError("Family has no post for the feed proof")
@@ -282,7 +288,7 @@ extension PhoneSession {
         var afterComment: [String] = []
         for _ in 0..<3 where !afterComment.contains(family.id) {
             afterComment = try feed.sync()
-            turns.append(afterComment.map { $0 == family.id ? "family" : "other" }.joined(separator: ","))
+            turns.append(afterComment.map(label).joined(separator: ","))
         }
         post = try feed.load(family).first(where: { $0.postId == post.postId }) ?? post
         let commentRead = post.comments.contains { $0.range == range && $0.text == "A synthetic comment." }
@@ -303,7 +309,7 @@ extension PhoneSession {
             reactionRead: reactionRead,
             commentDeleted: gone,
             secondDeleteFound: again,
-            afterCommentTurns: turns + ["quiet after \(quietAfter) turns"]
+            afterCommentTurns: turns + ["quiet after \(quietAfter) turns, last ran: \(lastRan)"]
         )
         let data = try JSONEncoder().encode(proof)
         try data.write(to: feedProofURL(), options: .atomic)
