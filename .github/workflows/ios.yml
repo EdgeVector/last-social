@@ -73,17 +73,6 @@ jobs:
       # On a miss the boot runs while Rust installs and cargo builds.
       - name: Start the simulator
         run: ios/scripts/boot-simulators.sh
-      # The toolchain download took from 48 s to 4 min on different runners, so
-      # the toolchain is cached by its version. Only main saves it.
-      - name: Restore the Rust toolchain
-        id: rust
-        if: steps.outputs.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-          key: ios-rust-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-sim-device
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
@@ -91,14 +80,6 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
             --target aarch64-apple-ios-sim --target aarch64-apple-ios
           rustup default "$RUST_TOOLCHAIN"
-      - name: Save the Rust toolchain
-        if: github.event_name != 'pull_request' && steps.outputs.outputs.cache-hit != 'true' && steps.rust.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
-          key: ${{ steps.rust.outputs.cache-primary-key }}
       # A new pin falls back to the newest cargo build of an older pin. Cargo
       # rebuilds the LastDB crates (new checkout, new mtimes) and reuses every
       # registry crate, which is most of the compile time.
