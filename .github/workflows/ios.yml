@@ -72,7 +72,9 @@ jobs:
         if: steps.outputs.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+          path: |
+            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
           key: ios-rust-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-sim-device
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
@@ -85,7 +87,9 @@ jobs:
         if: github.event_name != 'pull_request' && steps.outputs.outputs.cache-hit != 'true' && steps.rust.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+          path: |
+            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
+            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-aarch64-apple-darwin
           key: ${{ steps.rust.outputs.cache-primary-key }}
       # A new pin falls back to the newest cargo build of an older pin. Cargo
       # rebuilds the LastDB crates (new checkout, new mtimes) and reuses every
