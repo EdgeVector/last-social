@@ -130,6 +130,8 @@ jobs:
       # This job does not upload files. proof.sh deletes the recovery-phrase
       # file as soon as the restore has read it, and deletes the local
       # result bundles before this job can finish. The phrase is not logged.
+      # The proof takes 2.5 to 9.6 min, most of it the simulator's first
+      # boot and first launch on a slow runner. The limit only catches a hang.
       - name: Prove setup and restore
-        timeout-minutes: 10
+        timeout-minutes: 14
         run: ios/scripts/proof.sh
