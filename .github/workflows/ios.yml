@@ -33,10 +33,6 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      # A new simulator boots slowly the first time. Start the boot now so it
-      # runs while the LastDB outputs restore.
-      - name: Start the simulator
-        run: ios/scripts/boot-simulators.sh
       # The finished FFI outputs are keyed by the LastDB pin and the build
       # script. A hit skips Rust and cargo. Cargo cannot reuse its own
       # cache for the LastDB crates, because a fresh checkout has new mtimes.
@@ -61,6 +57,11 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
+      # A new simulator boots slowly the first time. Start the boot after the
+      # two quick cache steps (under its load they took a minute) and let it
+      # run while Rust installs and cargo builds.
+      - name: Start the simulator
+        run: ios/scripts/boot-simulators.sh
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
@@ -89,6 +90,7 @@ jobs:
         if: steps.outputs.outputs.cache-hit != 'true'
         env:
           LAST_SOCIAL_DEVICE_SLICE: "0"
+          LAST_SOCIAL_PREBUILD_APP: "1"
         run: ios/scripts/build-xcframework.sh
       # Only main saves the cargo build: a pull request reads main's caches, and
       # its own repeat runs hit the FFI outputs below.

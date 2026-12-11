@@ -84,23 +84,37 @@ printf 'fn main() {\n    uniffi::uniffi_bindgen_main();\n}\n' > "$TOOL/src/main.
 cp "$SRC/Cargo.lock" "$TOOL/Cargo.lock"
 HOST_TARGET="$BUILD/target-host"
 HOST_LOG="$BUILD/host-build.log"
+TOOLS_LOG="$BUILD/host-tools.log"
+# The UniFFI CLI first: the bindings wait for it. The relay and the node CLI
+# follow in the same target directory (cargo's lock orders them) and are only
+# needed at the end, so the app can build while they compile.
 (
-  set -e
   unset SDKROOT
   CARGO_TARGET_DIR="$HOST_TARGET" cargo build --manifest-path "$TOOL/Cargo.toml" --bin uniffi-bindgen
-  if [[ "$TARGET_MODE" != "device-release" ]]; then
-    CARGO_TARGET_DIR="$HOST_TARGET" cargo build -p reference_relay --locked --bin reference_relay
-    CARGO_TARGET_DIR="$HOST_TARGET" cargo build -p lastdb_node --locked --bin lastdb
-  fi
 ) > "$HOST_LOG" 2>&1 &
 HOST_PID=$!
-wait_host() {
-  if ! wait "$HOST_PID"; then
-    tail -n 80 "$HOST_LOG"
+TOOLS_PID=""
+if [[ "$TARGET_MODE" != "device-release" ]]; then
+  (
+    set -e
+    unset SDKROOT
+    CARGO_TARGET_DIR="$HOST_TARGET" cargo build -p reference_relay --locked --bin reference_relay
+    CARGO_TARGET_DIR="$HOST_TARGET" cargo build -p lastdb_node --locked --bin lastdb
+  ) > "$TOOLS_LOG" 2>&1 &
+  TOOLS_PID=$!
+fi
+wait_for() {
+  local pid=$1
+  local log=$2
+  if ! wait "$pid"; then
+    tail -n 80 "$log"
     echo "the host build failed"
     exit 1
   fi
-  grep -E 'Finished|warning: unused' "$HOST_LOG" || true
+  grep -E 'Finished' "$log" || true
+}
+wait_host() {
+  wait_for "$HOST_PID" "$HOST_LOG"
 }
 
 if [[ "$TARGET_MODE" == "device-release" ]]; then
@@ -247,6 +261,26 @@ if [[ ! -s "$SLICE" ]]; then
 fi
 ln -sfn "$SLICE" "$BUILD/liblastdb_ffi-sim.a"
 echo "XCFramework $XC"
+# LAST_SOCIAL_PREBUILD_APP=1 builds the app and its proof bundle for the simulator
+# while the host tools finish, with the derived data path and settings proof.sh uses,
+# so the proof's first `xcodebuild test` finds them built.
+if [[ "${LAST_SOCIAL_PREBUILD_APP:-0}" == "1" && -s "$BUILD/simulators" ]]; then
+  xcodebuild build-for-testing \
+    -project "$ROOT/ios/LastSocial.xcodeproj" \
+    -scheme LastSocial \
+    -destination "platform=iOS Simulator,id=$(head -n 1 "$BUILD/simulators")" \
+    -destination-timeout 180 \
+    -derivedDataPath "$BUILD/DerivedData" \
+    CODE_SIGN_STYLE=Manual \
+    CODE_SIGN_IDENTITY=- \
+    CODE_SIGNING_ALLOWED=YES \
+    CODE_SIGNING_REQUIRED=NO \
+    -quiet
+  echo "app built for testing"
+fi
+if [[ -n "$TOOLS_PID" ]]; then
+  wait_for "$TOOLS_PID" "$TOOLS_LOG"
+fi
 # The host tools were built beside the iOS library. They sit in ios/build/bin,
 # outside the cargo tree, so CI can cache the outputs alone and skip cargo when
 # the pin did not move. The node CLI shows the pairing QR code (`lastdb pair qr`).
