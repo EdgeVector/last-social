@@ -135,6 +135,10 @@ struct RootView: View {
                 FeedView()
             }
             .accessibilityIdentifier("open-feed")
+            NavigationLink("People and invites") {
+                PeopleView()
+            }
+            .accessibilityIdentifier("open-people")
         }
     }
 
@@ -368,7 +372,7 @@ private struct PairView: View {
 }
 
 /// A camera preview that reports the first QR code it reads.
-private struct QRScannerView: UIViewControllerRepresentable {
+struct QRScannerView: UIViewControllerRepresentable {
     static var available: Bool {
         AVCaptureDevice.default(for: .video) != nil
     }

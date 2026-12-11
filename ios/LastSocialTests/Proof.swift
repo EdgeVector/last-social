@@ -109,6 +109,19 @@ final class ProofTests: XCTestCase {
         XCTAssertFalse(feed.secondDeleteFound)
         print("LAST_SOCIAL_PROOF feed")
 
+        // Sharing: a contact-first mailbox invite to Friends, a 7-day submit grant, the
+        // friend's comment accepted by this node, and the owner's delete reaching the friend.
+        let shared = try PhoneSession.proveSharing()
+        print("LAST_SOCIAL_SHARING turns=\(shared.turns) slots=\(shared.slotsPosted)")
+        XCTAssertEqual(shared.slotsPosted, 3)
+        XCTAssertEqual(shared.invitesReceived, 1)
+        XCTAssertEqual(shared.grantDays, 7, accuracy: 0.01)
+        XCTAssertEqual(shared.role, "submit")
+        XCTAssertTrue(shared.commentWasProposal)
+        XCTAssertTrue(shared.commentAccepted)
+        XCTAssertTrue(shared.ownerDeleteReached)
+        print("LAST_SOCIAL_PROOF sharing")
+
         // The end: the core deletes the paired home and the app deletes the seed.
         let ended = try PhoneSession.proveEnded()
         XCTAssertTrue(ended.homeDeleted)

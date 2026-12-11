@@ -59,6 +59,8 @@ final class FeedNode: @unchecked Sendable {
     let node: Node
     let nodeKey: String
     private(set) var databases: [DatabaseInfo] = []
+    /// What the last write returned: a revision, or `pending:<id>` for a member's proposal.
+    private(set) var lastWrite = ""
 
     init(node: Node) throws {
         self.node = node
@@ -94,11 +96,12 @@ final class FeedNode: @unchecked Sendable {
         try? node.close()
     }
 
+    /// Family, Friends, then the databases contacts shared with this phone.
     private func loadDatabases() throws {
         let listed = try PhoneSession.redacted { try node.listDatabases() }
         databases = [PhoneSession.familyName, PhoneSession.friendsName].compactMap { name in
             listed.first(where: { $0.name == name })
-        }
+        } + listed.filter { $0.name.hasSuffix(Sharing.receivedSuffix) }
     }
 
     /// One sync turn. Returns the ids of the databases whose turn ran, the
@@ -106,9 +109,7 @@ final class FeedNode: @unchecked Sendable {
     /// returns every database.
     func sync() throws -> [String] {
         let changed = try PhoneSession.redacted { try node.syncChanged() }
-        if databases.count < 2 {
-            try loadDatabases()
-        }
+        try loadDatabases()
         return changed
     }
 
@@ -119,6 +120,11 @@ final class FeedNode: @unchecked Sendable {
             posts[database.id] = try load(database)
         }
         return changed
+    }
+
+    /// Every post this phone can read. A database still restoring is skipped.
+    func loadAll() -> [FeedPost] {
+        databases.flatMap { (try? load($0)) ?? [] }
     }
 
     func load(_ database: DatabaseInfo) throws -> [FeedPost] {
@@ -217,7 +223,7 @@ final class FeedNode: @unchecked Sendable {
 
     private func put(_ database: String, _ schema: String, _ hash: String, _ range: String, _ fields: [String: Any]) throws {
         let json = try PhoneSession.jsonObject(fields)
-        _ = try PhoneSession.redacted {
+        lastWrite = try PhoneSession.redacted {
             try node.putRecord(write: RecordWrite(
                 database: database,
                 schema: schema,
