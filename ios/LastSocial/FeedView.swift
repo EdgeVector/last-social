@@ -111,6 +111,8 @@ struct FeedView: View {
         do {
             posts = try await Task.detached {
                 var next = snapshot
+                // Open what contacts posted first, so a database joined now loads this turn.
+                _ = try? Sharing(node: feed.node, stateURL: Sharing.stateURL(for: feed.nodeKey)).poll()
                 _ = try feed.refresh(&next)
                 return next
             }.value

@@ -517,6 +517,7 @@ fi
 copy_tree_file "$UDID2" proof-result.json "$BUILD/proof-3.json"
 copy_tree_file "$UDID2" pair-ended.json "$BUILD/pair-ended.json"
 copy_tree_file "$UDID2" feed-proof.json "$BUILD/feed-proof.json"
+copy_tree_file "$UDID2" sharing-proof.json "$BUILD/sharing-proof.json"
 python3 - "$BUILD" "$MAILBOX_URL" << 'PY'
 import json, pathlib, sys, urllib.error, urllib.request
 build, mailbox = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -543,6 +544,21 @@ want = {
 }
 if feed != want:
     raise SystemExit(f"the feed proof failed: {feed!r}")
+shared = json.loads((build / "sharing-proof.json").read_text())
+print(f"sharing diagnostics: turns={shared.pop('turns', None)}")
+days = shared.pop("grant_days", 0)
+want = {
+    "slots_posted": 3,
+    "invites_received": 1,
+    "joined": True,
+    "post_read": True,
+    "role": "submit",
+    "comment_was_proposal": True,
+    "comment_accepted": True,
+    "owner_delete_reached": True,
+}
+if shared != want or abs(days - 7) > 0.01:
+    raise SystemExit(f"the sharing proof failed: {shared!r}, grant {days} days")
 ended = json.loads((build / "pair-ended.json").read_text())
 if ended != {"paired_home_deleted": True, "paired_seed_deleted": True}:
     raise SystemExit(f"the ended pairing was not wiped: {ended!r}")
@@ -600,6 +616,7 @@ if abs(lifetime - 2 * 3600 * 1000) > 5000:
 print(f"(d) install 3 paired by scanning `lastdb pair qr` for node {shown['fingerprint']}: same Family, Friends, and feed, device {paired['device_id']}")
 print("(e) at the pairing end the core deleted the paired home and the app deleted the Keychain seed")
 print("(f) feed: the relay reported Family changed, then a quiet turn skipped every database; a comment and a reaction read back, and the owner deleted the comment")
+print("(g) sharing: a contact-first mailbox invite to Friends (re-posted twice, read once), a 7-day submit grant, the friend joined and read the post, its comment was a proposal this node accepted, and the owner's delete reached the friend")
 print("ios proof: the pairing code opened once and its secret was not printed")
 PY
 

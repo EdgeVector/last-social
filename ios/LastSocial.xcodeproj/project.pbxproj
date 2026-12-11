@@ -13,6 +13,9 @@
 		A20000000000000000000013 /* PhotoDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* PhotoDraft.swift */; };
 		A20000000000000000000018 /* Feed.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* Feed.swift */; };
 		A20000000000000000000019 /* FeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* FeedView.swift */; };
+		A2000000000000000000001A /* Sharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* Sharing.swift */; };
+		A2000000000000000000001B /* SharingProof.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001B /* SharingProof.swift */; };
+		A2000000000000000000001C /* PeopleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001C /* PeopleView.swift */; };
 		A20000000000000000000014 /* lastdb_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* lastdb_ffi.swift */; };
 		A20000000000000000000015 /* Proof.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* Proof.swift */; };
 		A20000000000000000000016 /* last-social-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* last-social-v1.json */; };
@@ -38,6 +41,9 @@
 		A10000000000000000000013 /* PhotoDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoDraft.swift; sourceTree = "<group>"; };
 		A10000000000000000000018 /* Feed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feed.swift; sourceTree = "<group>"; };
 		A10000000000000000000019 /* FeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedView.swift; sourceTree = "<group>"; };
+		A1000000000000000000001A /* Sharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sharing.swift; sourceTree = "<group>"; };
+		A1000000000000000000001B /* SharingProof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingProof.swift; sourceTree = "<group>"; };
+		A1000000000000000000001C /* PeopleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleView.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* lastdb_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = lastdb_ffi.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* Proof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Proof.swift; sourceTree = "<group>"; };
 		A10000000000000000000016 /* last-social-v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "last-social-v1.json"; sourceTree = "<group>"; };
@@ -81,6 +87,9 @@
 				A10000000000000000000013 /* PhotoDraft.swift */,
 				A10000000000000000000018 /* Feed.swift */,
 				A10000000000000000000019 /* FeedView.swift */,
+				A1000000000000000000001A /* Sharing.swift */,
+				A1000000000000000000001B /* SharingProof.swift */,
+				A1000000000000000000001C /* PeopleView.swift */,
 				A10000000000000000000016 /* last-social-v1.json */,
 				A10000000000000000000017 /* Assets.xcassets */,
 			);
@@ -198,6 +207,9 @@
 				A20000000000000000000013 /* PhotoDraft.swift in Sources */,
 				A20000000000000000000018 /* Feed.swift in Sources */,
 				A20000000000000000000019 /* FeedView.swift in Sources */,
+				A2000000000000000000001A /* Sharing.swift in Sources */,
+				A2000000000000000000001B /* SharingProof.swift in Sources */,
+				A2000000000000000000001C /* PeopleView.swift in Sources */,
 				A20000000000000000000014 /* lastdb_ffi.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

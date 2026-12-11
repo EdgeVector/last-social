@@ -259,8 +259,28 @@ One-time setup in App Store Connect:
 A manual run with `unsigned: true` archives without signing and uploads
 nothing. It checks that the device build compiles and links.
 
-Mailbox invites are a later milestone. People documents that design. This
-version does not ask for the mailbox extension.
+**Sharing and invites.** "People and invites" shows your contact code (your
+node key) as a QR code. Add a friend by scanning or pasting their code, then
+invite them to Friends or Family. The objects follow People's
+`last-social-mailbox-invites` spec (version 1): the invite is sealed to the
+contact at their pairwise mailbox address, re-posted about once a day until it
+is accepted or its 7 days run out, and read once by the friend's cursor. The
+friend's acceptance goes to the response address. Your node then signs a
+`submit` grant that lasts 7 days and posts the read link as join material at
+the next slot; the friend's phone adds the database as `<name>-shared` and the
+feed shows it. There is no revoke: the grant ends by itself. The friend's
+comments and reactions are proposals that your node accepts with no prompt,
+and you can delete them. The node does the signing, sealing and addressing
+(`mailboxSeal`, `mailboxOpen`, `contactAddress`, `grant`, `shareLink`,
+`acceptLink`); the app keeps the slot counter, the cursor and the invites in
+one file. In this version invites travel through the relay's loopback mailbox
+(`/m/<address>`), which the simulator proof uses.
+
+The proof, on the paired install: this node invites a second node on the same
+simulator to Friends, re-posts on simulated day 2 and day 3, and the friend
+reads one invite and accepts it. The grant ends 7 days out, the friend joins
+with role `submit` and reads the post, its comment is a proposal that this
+node accepts, and the owner's delete reaches the friend.
 
 ## Contributing
 
