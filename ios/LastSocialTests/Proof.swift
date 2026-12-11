@@ -99,7 +99,7 @@ final class ProofTests: XCTestCase {
         // The feed: changed databases from the relay, a comment and a reaction,
         // and the owner's delete.
         let feed = try PhoneSession.proveFeed()
-        print("LAST_SOCIAL_FEED spool_pending=\(feed.spoolPendingAfterComment) turns=\(feed.afterCommentTurns)")
+        print("LAST_SOCIAL_FEED turns=\(feed.afterCommentTurns)")
         XCTAssertTrue(feed.firstChangedFamily)
         XCTAssertTrue(feed.quietTurnSkippedAll)
         XCTAssertTrue(feed.changedAfterComment)

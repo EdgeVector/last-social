@@ -32,9 +32,7 @@ struct FeedProof: Codable, Equatable, Sendable {
     var reactionRead: Bool
     var commentDeleted: Bool
     var secondDeleteFound: Bool
-    /// Diagnostics: the spool held the comment before the sync, and what the
-    /// turns after the comment returned (Family, Friends, other).
-    var spoolPendingAfterComment: Bool
+    /// Diagnostics: what the turns after the comment returned.
     var afterCommentTurns: [String]
 
     enum CodingKeys: String, CodingKey {
@@ -45,7 +43,6 @@ struct FeedProof: Codable, Equatable, Sendable {
         case reactionRead = "reaction_read"
         case commentDeleted = "comment_deleted"
         case secondDeleteFound = "second_delete_found"
-        case spoolPendingAfterComment = "spool_pending_after_comment"
         case afterCommentTurns = "after_comment_turns"
     }
 }
@@ -279,7 +276,6 @@ extension PhoneSession {
         }
         let range = try feed.comment(on: post, text: "A synthetic comment.")
         try feed.react(to: post, kind: "love")
-        let spoolPending = try redacted { try feed.node.spoolPending() }
         var turns: [String] = []
         var afterComment: [String] = []
         for _ in 0..<3 where !afterComment.contains(family.id) {
@@ -305,7 +301,6 @@ extension PhoneSession {
             reactionRead: reactionRead,
             commentDeleted: gone,
             secondDeleteFound: again,
-            spoolPendingAfterComment: spoolPending,
             afterCommentTurns: turns
         )
         let data = try JSONEncoder().encode(proof)
