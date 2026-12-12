@@ -1,8 +1,9 @@
 """Last Social's connection to the app socket.
 
 Record reads and writes use POST /v1/read and POST /v1/write. The local feed
-uses POST /v1/x/changes. The launcher sets LASTDB_SOCKET_PATH, LASTDB_APP and
-LASTDB_APP_DATA. This client does not open the owner socket.
+uses POST /v1/x/changes. This node's public key is node_key of POST
+/v1/x/mailbox action identity. The launcher sets LASTDB_SOCKET_PATH,
+LASTDB_APP and LASTDB_APP_DATA. This client does not open the owner socket.
 
 Every request and reply is a type of LastDB app API 2 (lastdb_api 2.0.0).
 A refusal at any status is an ErrorEnvelope. ReadReply and WriteResult have
@@ -28,6 +29,7 @@ API_VERSION = 62
 APP_API_VERSION = 2
 RECORD_FIELDS = frozenset({"key", "revision", "record", "file", "inline_file"})
 RECORD_OPTIONAL = frozenset({"created_by", "updated_by"})
+HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 class LastDBError(AppError):
@@ -147,12 +149,15 @@ class Client:
         return page
 
     def databases_list(self):
-        """POST /v1/x/databases action list. The reply is a DatabasesListReply."""
+        """POST /v1/x/databases action list. The reply is a DatabasesListReply.
+
+        This client reads user_hash and databases. It reads no other member of
+        the reply, so it does not name or check one.
+        """
         body = self.call("POST", "/v1/x/databases", {"action": "list"})
         rows = body.get("databases")
-        allowed = {"ok", "user_hash", "databases", "contact", "recipient_public_key"}
         if (not isinstance(body.get("user_hash"), str) or not body["user_hash"]
-                or not isinstance(rows, list) or not set(body) <= allowed):
+                or not isinstance(rows, list)):
             raise AppError("LastDB did not list databases")
         for row in rows:
             if not isinstance(row, dict) or not {"id", "name", "state"} <= set(row):
@@ -177,12 +182,19 @@ class Client:
             return named
         raise AppError(f"no database named {selector}")
 
+    def mailbox_identity(self):
+        """POST /v1/x/mailbox action identity. The reply is a MailboxIdentityReply."""
+        body = self.call("POST", "/v1/x/mailbox", {"action": "identity"})
+        if (set(body) != {"ok", "node_key", "encryption_key", "device_id", "environment"}
+                or body.get("environment") not in ("dev", "prod")
+                or any(not isinstance(body.get(name), str) or HEX64.fullmatch(body[name]) is None
+                       for name in ("node_key", "encryption_key", "device_id"))):
+            raise AppError("LastDB returned an invalid mailbox identity")
+        return body
+
     def node_public_key(self):
-        """This node's public key, from the databases list on the app socket."""
-        key = self.databases_list().get("recipient_public_key")
-        if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{64}", key) is None:
-            raise AppError("LastDB did not return this node's public key")
-        return key
+        """This node's public key: node_key of the mailbox identity on the app socket."""
+        return self.mailbox_identity()["node_key"]
 
 
 def nullable_str(value):

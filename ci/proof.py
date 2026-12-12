@@ -194,21 +194,30 @@ def app_json(home, *args, secret="", timeout=90, quiet=False, selector="family")
 
 
 def node_key(home):
+    """This node's key, from the contact People makes for it.
+
+    `people contact` runs as the installed People app through the launcher. On
+    the owner socket People refuses to make a contact.
+    """
     directory = Path(tempfile.mkdtemp(prefix="last-social-contact-", dir="/tmp"))
     path = directory / "contact"
     try:
         result = run(
-            ["lastdb", "--data-dir", str(home), "share", "contact", "--out", str(path)],
-            timeout=30, env=node_env(home), echo=False)
+            ["lastdb", "--data-dir", str(home), "app", "run", "people",
+             "people", "--json", "contact", "--out", str(path)],
+            timeout=90, env=node_env(home), echo=False)
+        try:
+            body = json.loads(result.stdout)
+        except ValueError as error:
+            raise ProofError("people contact did not print JSON") from error
+        key = body.get("nodeKey") if isinstance(body, dict) else None
+        require(isinstance(key, str) and HEX64.fullmatch(key), "the node key is not 64 hex characters")
+        require(body.get("out") == str(path), "people contact did not name the contact file")
+        require(path.read_text(encoding="ascii").startswith("people-contact-v1."),
+                "people contact did not write a People contact")
     finally:
         shutil.rmtree(directory, ignore_errors=True)
-    try:
-        body = json.loads(result.stdout)
-    except ValueError as error:
-        raise ProofError("lastdb share contact did not print JSON") from error
-    key = body.get("recipient_public_key") if isinstance(body, dict) else None
-    require(isinstance(key, str) and HEX64.fullmatch(key), "the node key is not 64 hex characters")
-    print("node key: 64 hex public key", flush=True)
+    print("node key: 64 hex public key, from people contact", flush=True)
     return key
 
 
@@ -818,11 +827,11 @@ def compile_sources():
     require(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version") or "") is not None, "version is not semver")
     require("alternates" not in manifest_text, "the manifest names alternates")
     require("field_data_classifications" not in manifest_text, "the manifest names field_data_classifications")
-    require(manifest["dependencies"] == {"people": "^1.2.0"}, "dependencies are not people ^1.2.0")
+    require(manifest["dependencies"] == {"people": "^2.0.0"}, "dependencies are not people ^2.0.0")
     require(manifest["access"]["read"] == list(SCHEMAS), "access.read is not the seven social schemas")
     require(manifest["access"]["write"] == list(SCHEMAS), "access.write is not the seven social schemas")
-    require(manifest["access"]["extensions"] == ["databases", "changes"], "extensions are not databases and changes")
-    require("mailbox" not in manifest_text, "the manifest names the mailbox")
+    require(manifest["access"]["extensions"] == ["databases", "changes", "mailbox"],
+            "extensions are not databases, changes and mailbox")
     declared = [item.get("name") for item in manifest.get("schemas") or []]
     require(declared == list(SCHEMAS), "schemas must list the seven social definitions and nothing else")
     for schema in manifest["schemas"]:
@@ -864,6 +873,12 @@ def compile_sources():
     require("API_VERSION = 62" in client, "the client is not pinned to LastDB API 62")
     require("lastdb_api 2.0.0" in client, "the client is not pinned to lastdb_api 2.0.0")
     require("lastdb_api 1.0.0" not in client, "the client still names lastdb_api 1.0.0")
+    # The node key comes from mailbox identity. LastDB removes its contact
+    # command and the contact members of the database list reply.
+    require('"action": "identity"' in client, "the client does not read the mailbox identity")
+    for name, text in (("the client", client), ("the proof", proof)):
+        for gone in ("recipient_" + "public_key", '"share", ' + '"contact"', "verify-" + "contact"):
+            require(gone not in text, f"{name} still uses the LastDB contact ({gone})")
     allowed = {".py", ".json", ".yml", ".yaml", ".md", ".gitignore"}
     for path in ROOT.rglob("*"):
         if not path.is_file() or ".git" in path.parts or "__pycache__" in path.parts:

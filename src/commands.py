@@ -8,7 +8,7 @@ from posts import create_post
 from records import create_record, load_record, read_record
 
 
-REQUIRED_EXTENSIONS = ("databases", "changes")
+REQUIRED_EXTENSIONS = ("databases", "changes", "mailbox")
 
 
 def database_name(value):

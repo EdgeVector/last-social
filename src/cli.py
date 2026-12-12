@@ -14,7 +14,7 @@ def parser():
     shared.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     nouns = command.add_subparsers(dest="noun", required=True, metavar="COMMAND")
 
-    nouns.add_parser("check", parents=[shared], help="Check that this app socket offers the databases and changes extensions")
+    nouns.add_parser("check", parents=[shared], help="Check that this app socket offers the databases, changes and mailbox extensions")
 
     post = nouns.add_parser("post", help="Posts").add_subparsers(dest="verb", required=True, metavar="VERB")
     create = post.add_parser("create", parents=[shared], help="Create one post")
