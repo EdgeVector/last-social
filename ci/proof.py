@@ -3,7 +3,7 @@
 
 The node proof starts a fresh DEV home on a loopback relay, writes one record
 of each social schema, a long post, and a three-photo album, then restores
-that database onto a second home. `lastdb backup snapshot --wait` is the
+that database onto a second home. `lastdb cloud snapshot --wait` is the
 command that returns when the snapshot is on the relay. `lastdb dev up` cannot
 carry this proof yet: a session node cannot start from a home made by
 `lastdb admin backup init` (the only command that writes the recovery phrase
@@ -476,7 +476,7 @@ def init_home(home, phrase_file):
 
 def snapshot(home, database, phrase):
     result = run(
-        ["lastdb", "--data-dir", str(home), "backup", "snapshot", "--wait", "--database", database],
+        ["lastdb", "--data-dir", str(home), "cloud", "snapshot", "--wait", "--database", database],
         timeout=180, env=node_env(home), secret=phrase, echo=False)
     show(result.stdout, phrase)
     print("snapshot: the command returned after the entry reached the relay", flush=True)
@@ -490,7 +490,7 @@ def restore_home(destination, relay, database, phrase_file):
         require(len(words) in (12, 24) and all(word.isalpha() and word.islower() for word in words),
                 "the recovery file is not one generated line")
         result = run(
-            ["lastdb", "backup", "restore", "--recovery-phrase-stdin", "--relay-url", relay,
+            ["lastdb", "cloud", "restore", "--recovery-phrase-stdin", "--relay-url", relay,
              "--into", str(destination), "--json", "--database", database],
             timeout=180, input_text=phrase + "\n", secret=phrase, echo=False)
     finally:
