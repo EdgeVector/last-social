@@ -45,12 +45,13 @@ in this version.
 
 ## Run it locally
 
-Use a released LastDB and Python 3. Album thumbnails need
+Use a LastDB that binds app API 2, and Python 3. Album thumbnails need
 [Pillow](https://pypi.org/project/Pillow/) (`pip install pillow`). The published
 LastDB binary is Apple silicon only
 ([lastdb #1985](https://github.com/EdgeVector/lastdb/issues/1985)). This repo's
 CI checks the sources on Ubuntu and runs the node proof on Ubuntu against the
-source commit named by that stable release.
+source commit named by that stable release. The stable proof is advisory until
+a stable LastDB with app API 2 ships.
 
 From this checkout:
 

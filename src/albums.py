@@ -45,8 +45,10 @@ def find_photo(client, database, photo_id):
     if not rows:
         return None
     row = rows[0]
-    record = row.get("record") if isinstance(row, dict) else None
-    revision = row.get("revision") if isinstance(row, dict) else None
+    if not isinstance(row, dict) or not {"key", "revision", "record", "file", "inline_file"} <= set(row):
+        raise AppError("LastDB returned an invalid record")
+    record = row["record"]
+    revision = row["revision"]
     if not isinstance(record, dict) or not isinstance(revision, str) or not revision:
         raise AppError("LastDB returned an invalid record")
     return row

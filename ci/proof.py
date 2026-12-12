@@ -806,6 +806,10 @@ def compile_sources():
     manifest_text = (ROOT / "lastdb-app.json").read_text(encoding="utf-8")
     manifest = json.loads(manifest_text)
     require(manifest["app_id"] == "last-social", "app_id is not last-social")
+    require(manifest.get("app_api_version") == 2, "app_api_version is not 2")
+    require(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version") or "") is not None, "version is not semver")
+    require("alternates" not in manifest_text, "the manifest names alternates")
+    require("field_data_classifications" not in manifest_text, "the manifest names field_data_classifications")
     require(manifest["dependencies"] == {"people": "^1.2.0"}, "dependencies are not people ^1.2.0")
     require(manifest["access"]["read"] == list(SCHEMAS), "access.read is not the seven social schemas")
     require(manifest["access"]["write"] == list(SCHEMAS), "access.write is not the seven social schemas")
@@ -813,6 +817,20 @@ def compile_sources():
     require("mailbox" not in manifest_text, "the manifest names the mailbox")
     declared = [item.get("name") for item in manifest.get("schemas") or []]
     require(declared == list(SCHEMAS), "schemas must list the seven social definitions and nothing else")
+    for schema in manifest["schemas"]:
+        keys = schema.get("record_keys")
+        require(isinstance(keys, dict) and set(keys) == {"primary"}, f"{schema.get('name')} record_keys must name only primary")
+        primary = keys["primary"]
+        kind = primary.get("kind")
+        require(kind in ("hash", "hash_range"), f"{schema.get('name')} primary kind is not hash or hash_range")
+        if kind == "hash":
+            require(set(primary) == {"kind"}, f"{schema.get('name')} hash primary names a range")
+        else:
+            require(set(primary) == {"kind", "range_type"} and primary.get("range_type") == "String",
+                    f"{schema.get('name')} hash_range primary needs range_type String")
+    setup_text = (ROOT / "ios" / "LastSocial" / "last-social-v1.json").read_text(encoding="utf-8")
+    require("alternates" not in setup_text and "field_data_classifications" not in setup_text,
+            "the phone setup document names a removed schema field")
     workflow = (ROOT / ".github" / "workflows" / "proof.yml").read_text(encoding="utf-8")
     require(re.search(r"(?m)^  pull_request:\s*$", workflow) is not None, "the workflow must run on pull_request")
     require("pull_request_target" not in workflow, "the workflow must not use pull_request_target")
@@ -821,6 +839,12 @@ def compile_sources():
     require("macos-latest" not in workflow and "macos-15" not in workflow and "macos-14" not in workflow,
             "the workflow must not use a macOS runner")
     require(re.search(r"(?m)^\s*(sleep|wait)\b", workflow) is None, "the workflow waits")
+    require(workflow.count("continue-on-error:") == 1, "only the stable LastDB lane is advisory")
+    require("continue-on-error: true" in workflow, "the stable LastDB lane must stay advisory")
+    require(
+        "Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release."
+        in workflow,
+        "the stable lane note is missing")
     proof = Path(__file__).read_text(encoding="utf-8")
     require(("time" + ".sleep") not in proof and ("asyncio" + ".sleep") not in proof, "the proof waits")
     require(not (ROOT / "tests").exists(), "this milestone has no unit tests")
