@@ -39,8 +39,10 @@ jobs:
     name: Upload to TestFlight
     # A green push to main, or a manual run on main. A pull request never
     # reaches this job, so a fork never sees the key.
-    # app-ci-rules-ok: release gate, not a test; this job signs and uploads to TestFlight, so only main may release (a branch runs the iOS simulator proof in ios.yml)
-    if: >-
+    # The main-only condition is a release gate, not a test: this job signs and
+    # uploads to TestFlight, so only main may release. A branch runs the iOS
+    # simulator proof in ios.yml.
+    if: >- # app-ci-rules-ok: main-only release gate for the TestFlight upload, see the comment above
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
