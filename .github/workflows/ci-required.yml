@@ -22,7 +22,9 @@ jobs:
       - name: App CI rules (warnings until the findings are fixed)
         uses: EdgeVector/.github/app-ci-rules@734e980c9c181345aa63fcbdaa8239e70136d1a3
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a # warnings only
+        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a
+        with:
+          fail-on-findings: "true"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
