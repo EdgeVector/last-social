@@ -91,6 +91,7 @@ jobs:
         with:
           workspaces: ${{ runner.temp }}/lastdb-source -> target
           shared-key: lastdb-stable-linux-release
+          # app-ci-rules-ok: cache policy, not a job gate; only main saves the shared build cache, and a branch run still builds and runs the proof
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build lastdb, lastdbd, and reference_relay from that commit
         working-directory: ${{ runner.temp }}/lastdb-source
@@ -104,5 +105,14 @@ jobs:
             test -x "target/release/$name"
           done
           echo "$LASTDB_SOURCE/target/release" >> "$GITHUB_PATH"
+      - name: Fetch People from the App Registry
+        id: people
+        uses: EdgeVector/.github/app-dependency@bc8285c0c645c2c553f2a5f8fd7da29b7f5e7e7c
+        with:
+          app-id: people
+          path: ${{ runner.temp }}/people
       - name: Restore a family database onto a fresh node
+        env:
+          PEOPLE_SOURCE: ${{ steps.people.outputs.path }}
+          PEOPLE_SHA: ${{ steps.people.outputs.sha }}
         run: python3 -B ci/proof.py

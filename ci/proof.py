@@ -4,9 +4,14 @@
 The node proof starts a fresh DEV home on a loopback relay, writes one record
 of each social schema, a long post, and a three-photo album, then restores
 that database onto a second home. `lastdb backup snapshot --wait` is the
-command that returns when the snapshot is on the relay. `lastdb dev up` is the
-one-node session; this proof starts lastdbd itself so both homes share the
-relay. Nothing in this file sleeps. A command runs once.
+command that returns when the snapshot is on the relay. `lastdb dev up` cannot
+carry this proof yet: a session node cannot start from a home made by
+`lastdb admin backup init` (the only command that writes the recovery phrase
+to a file), and a session cannot add a home restored with `lastdb backup
+restore` on its relay. So this proof starts lastdbd itself, and both homes
+share one relay. `lastdb status --json` names each home's socket and says when
+the node runs. People is the App Registry release the workflow fetched with
+the app-dependency action. Nothing in this file sleeps. A command runs once.
 
 On `--static` the file checks the manifest and the workflow.
 """
@@ -32,8 +37,6 @@ import threading
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PEOPLE_REVISION = "035cafd5f85fd2a209dc4be68b545af1a40cf968"
-PEOPLE_URL = "https://github.com/EdgeVector/people.git"
 SCHEMAS = (
     "social/Album",
     "social/AlbumItem",
@@ -92,35 +95,43 @@ def require(condition, message):
         raise ProofError(message)
 
 
-def git_env():
-    env = os.environ.copy()
-    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GIT_ASKPASS"):
-        env.pop(name, None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
+# The owner socket of each running home, as `lastdb status --json` names it.
+SOCKETS = {}
 
 
-def owner_socket(home):
-    """The owner socket of a node home.
-
-    LastDB 0.23.101 and later serve `owner.sock`. Earlier releases serve
-    `folddb.sock`. The proof runs against the current stable release, so it
-    takes whichever socket the daemon created, and `owner.sock` before start.
-    """
-    home = Path(home)
-    for name in ("owner.sock", "folddb.sock"):
-        if (home / name).exists():
-            return home / name
-    return home / "owner.sock"
-
-
-def node_env(home):
+def clean_env():
     env = os.environ.copy()
     for name in list(env):
         if name.startswith("LASTDB"):
             env.pop(name)
+    return env
+
+
+def node_status(home):
+    """`lastdb status --json` for one home. A stopped node exits 1 but still prints its paths."""
+    result = subprocess.run(
+        ["lastdb", "--data-dir", str(home), "status", "--json"],
+        capture_output=True, text=True, timeout=60, env=clean_env(), cwd=ROOT)
+    try:
+        body = json.loads(result.stdout)
+    except ValueError as error:
+        show(result.stderr)
+        raise ProofError("lastdb status did not print JSON") from error
+    require(isinstance(body, dict) and body.get("socket"), "lastdb status named no socket")
+    return body
+
+
+def owner_socket(home):
+    socket_path = SOCKETS.get(str(home))
+    require(socket_path is not None, "the node of this home is not running")
+    return socket_path
+
+
+def node_env(home):
+    env = clean_env()
     env["LASTDB_HOME"] = str(home)
-    env["LASTDB_SOCKET_PATH"] = str(owner_socket(home))
+    if str(home) in SOCKETS:
+        env["LASTDB_SOCKET_PATH"] = SOCKETS[str(home)]
     env["PYTHONPYCACHEPREFIX"] = os.environ.get("PYTHONPYCACHEPREFIX", "/tmp/pycache")
     env["XDG_STATE_HOME"] = os.environ.get("XDG_STATE_HOME", "/tmp/lastdb-state")
     return env
@@ -137,18 +148,18 @@ def public_json(value):
     return value
 
 
-def clone_people(destination):
-    env = git_env()
-    run(["git", "clone", "--no-checkout", "--filter=blob:none", PEOPLE_URL, str(destination)],
-        timeout=180, env=env)
-    run(["git", "-C", str(destination), "checkout", "--detach", PEOPLE_REVISION], timeout=60, env=env)
-    head = subprocess.run(
-        ["git", "-C", str(destination), "rev-parse", "HEAD"],
-        check=True, capture_output=True, text=True, env=env).stdout.strip()
-    require(head == PEOPLE_REVISION, "People checkout is not the pinned revision")
-    require((destination / "lastdb-app.json").is_file(), "People checkout has no manifest")
-    print(f"People source: {PEOPLE_REVISION}", flush=True)
-    return destination
+def people_release():
+    """The People release the workflow fetched from the App Registry (app-dependency)."""
+    value = os.environ.get("PEOPLE_SOURCE")
+    require(bool(value), "PEOPLE_SOURCE is not set; fetch People with the app-dependency action")
+    source = Path(value).resolve()
+    manifest = source / "lastdb-app.json"
+    require(manifest.is_file(), "the People release has no manifest")
+    body = json.loads(manifest.read_text(encoding="utf-8"))
+    require(body.get("app_id") == "people", "the People release is a different app")
+    require((source / "src" / "people").is_file(), "the People release has no src/people")
+    print(f"People release: {body.get('version')} {os.environ.get('PEOPLE_SHA', '')}".rstrip(), flush=True)
+    return source
 
 
 def install_checkout(home, directory):
@@ -346,19 +357,15 @@ def unix_json(sock, method, path, body):
     return status, parsed
 
 
-def health(sock):
-    last = "the socket did not accept a connection"
-    for _ in range(200):
-        try:
-            status, body = unix_json(sock, "GET", "/health", None)
-        except OSError as error:
-            last = str(error)
-            continue
-        if status == 200 and isinstance(body, dict):
-            print("node health: ok", flush=True)
-            return
-        last = f"HTTP {status}"
-    raise ProofError(last)
+def node_ready(home):
+    """The node is up when `lastdb status --json` reports it running. Returns its owner socket."""
+    body = node_status(home)
+    for _ in range(20):
+        if body.get("running") is True:
+            print("node status: running", flush=True)
+            return body["socket"]
+        body = node_status(home)
+    raise ProofError(f"lastdb status: not running ({body.get('daemon_status')}: {body.get('health_error')})")
 
 
 def start_daemon(home, relay):
@@ -395,9 +402,9 @@ def start_daemon(home, relay):
         os.close(master)
         raise
     os.close(master)
-    socket_path = owner_socket(home)
-    require(socket_path.exists(), "the owner socket was not created")
-    health(socket_path)
+    socket_path = node_ready(home)
+    require(Path(socket_path).exists(), "the owner socket was not created")
+    SOCKETS[str(home)] = socket_path
     return process
 
 
@@ -639,6 +646,7 @@ def prove_node():
     os.umask(0o077)
     for name in ("lastdb", "lastdbd", "reference_relay"):
         require(bool(shutil.which(name)), f"{name} is not on PATH")
+    people = people_release()
     version = run(["lastdb", "--version"], timeout=20, echo=False).stdout.strip()
     print(f"lastdb version: {version}", flush=True)
     stable = os.environ.get("LASTDB_STABLE_VERSION")
@@ -654,7 +662,6 @@ def prove_node():
     relay_process = daemon_a = daemon_b = None
     relay_log = None
     try:
-        people = clone_people(root / "people")
         relay_process, relay, relay_log = start_relay(root)
         init_home(home_a, phrase_file)
         daemon_a = start_daemon(home_a, relay)
@@ -757,6 +764,7 @@ def prove_node():
             show("\n".join(lines[-20:]))
         stop_process(daemon_a)
         daemon_a = None
+        SOCKETS.pop(str(home_a), None)
         restore_home(home_b, relay, database, phrase_file)
         daemon_b = start_daemon(home_b, relay)
         install_checkout(home_b, people)
