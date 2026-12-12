@@ -45,7 +45,7 @@ in this version.
 
 ## Run it locally
 
-Use a LastDB that binds app API 2, and Python 3. Album thumbnails need
+Use a LastDB that speaks API 62 and binds app API 2 (`lastdb_api` 2.0.0), and Python 3. Album thumbnails need
 [Pillow](https://pypi.org/project/Pillow/) (`pip install pillow`). The published
 LastDB binary is Apple silicon only
 ([lastdb #1985](https://github.com/EdgeVector/lastdb/issues/1985)). This repo's

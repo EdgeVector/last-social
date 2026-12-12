@@ -4,7 +4,7 @@ Record reads and writes use POST /v1/read and POST /v1/write. The local feed
 uses POST /v1/x/changes. The launcher sets LASTDB_SOCKET_PATH, LASTDB_APP and
 LASTDB_APP_DATA. This client does not open the owner socket.
 
-Every request and reply is a type of LastDB app API 2 (lastdb_api 1.0.0).
+Every request and reply is a type of LastDB app API 2 (lastdb_api 2.0.0).
 A refusal at any status is an ErrorEnvelope. ReadReply and WriteResult have
 no ok member. A read item is a ReadRecordsPage, a ReadKeysPage, or an item
 ErrorEnvelope.
@@ -23,8 +23,8 @@ import socket
 from errors import AppError
 
 
-# lastdb_api 1.0.0 speaks one node API version and app API 2. There is no range.
-API_VERSION = 59
+# lastdb_api 2.0.0 speaks one node API version (62) and app API 2. There is no range.
+API_VERSION = 62
 APP_API_VERSION = 2
 RECORD_FIELDS = frozenset({"key", "revision", "record", "file", "inline_file"})
 RECORD_OPTIONAL = frozenset({"created_by", "updated_by"})

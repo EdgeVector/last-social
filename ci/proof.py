@@ -852,6 +852,10 @@ def compile_sources():
     require(CLOUD_ONLY in albums, "photo open is missing the cloud-only gap")
     require("pip install pillow" in (ROOT / "src" / "photos.py").read_text(encoding="utf-8"),
             "album create does not name its thumbnail dependency")
+    client = (ROOT / "src" / "client.py").read_text(encoding="utf-8")
+    require("API_VERSION = 62" in client, "the client is not pinned to LastDB API 62")
+    require("lastdb_api 2.0.0" in client, "the client is not pinned to lastdb_api 2.0.0")
+    require("lastdb_api 1.0.0" not in client, "the client still names lastdb_api 1.0.0")
     allowed = {".py", ".json", ".yml", ".yaml", ".md", ".gitignore"}
     for path in ROOT.rglob("*"):
         if not path.is_file() or ".git" in path.parts or "__pycache__" in path.parts:
