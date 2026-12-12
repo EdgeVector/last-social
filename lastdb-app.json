@@ -1,6 +1,7 @@
 {
   "app_id": "last-social",
-  "version": "0.1.0",
+  "app_api_version": 2,
+  "version": "0.2.0",
   "source": "https://github.com/EdgeVector/last-social.git",
   "audience": "public",
   "metadata": {
@@ -27,8 +28,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "title",
@@ -58,8 +58,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "photo_id",
@@ -85,8 +84,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "photo_taken_at",
@@ -134,8 +132,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "target",
@@ -170,8 +167,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "title",
@@ -207,8 +203,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "target",
@@ -240,8 +235,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "node_key",

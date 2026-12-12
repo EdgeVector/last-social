@@ -3,6 +3,11 @@
 Record reads and writes use POST /v1/read and POST /v1/write. The local feed
 uses POST /v1/x/changes. The launcher sets LASTDB_SOCKET_PATH, LASTDB_APP and
 LASTDB_APP_DATA. This client does not open the owner socket.
+
+Every request and reply is a type of LastDB app API 2 (lastdb_api 1.0.0).
+A refusal at any status is an ErrorEnvelope. ReadReply and WriteResult have
+no ok member. A read item is a ReadRecordsPage, a ReadKeysPage, or an item
+ErrorEnvelope.
 """
 
 from __future__ import annotations
@@ -18,26 +23,32 @@ import socket
 from errors import AppError
 
 
+# lastdb_api 1.0.0 speaks one node API version and app API 2. There is no range.
+API_VERSION = 59
+APP_API_VERSION = 2
+RECORD_FIELDS = frozenset({"key", "revision", "record", "file", "inline_file"})
+RECORD_OPTIONAL = frozenset({"created_by", "updated_by"})
+
+
 class LastDBError(AppError):
+    """A contract ErrorEnvelope: code, message, and optional index, reason, detail."""
+
     def __init__(self, method, path, status, body):
         self.method = method
         self.path = path
         self.status = status
         self.body = body
-        self.code, detail = error_detail(body)
-        self.detail = detail if detail is not None else "request failed"
+        error = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(error, dict):
+            error = {}
+        code = error.get("code")
+        self.code = code if isinstance(code, str) else None
+        message = error.get("message")
+        self.detail = message if isinstance(message, str) and message else (self.code or "request failed")
+        self.index = error.get("index")
+        self.reason = error.get("reason")
+        self.error_detail = error.get("detail") if isinstance(error.get("detail"), dict) else None
         super().__init__(f"{method} {path} returned HTTP {status} ({self.detail})")
-
-
-def error_detail(body):
-    if not isinstance(body, dict):
-        return None, None
-    error = body.get("error")
-    if isinstance(error, dict):
-        return error.get("code"), error.get("message") or error.get("code")
-    if isinstance(error, str):
-        return error, error
-    return None, None
 
 
 class LocalConnection(http.client.HTTPConnection):
@@ -87,46 +98,77 @@ class Client:
         return result
 
     def version(self):
-        return self.call("GET", "/api/version")
+        """GET /api/version. The reply is a VersionReply, including app_api_version."""
+        body = self.call("GET", "/api/version")
+        if set(body) != {"ok", "api_version", "build", "capabilities", "extensions", "instance_id", "app_api_version"}:
+            raise AppError("LastDB returned an invalid VersionReply")
+        if (type(body.get("api_version")) is not int or type(body.get("app_api_version")) is not int
+                or not isinstance(body.get("build"), str) or not isinstance(body.get("instance_id"), str)
+                or not isinstance(body.get("capabilities"), dict) or not isinstance(body.get("extensions"), list)):
+            raise AppError("LastDB returned an invalid VersionReply")
+        return body
 
     def read(self, reads):
         if not 1 <= len(reads) <= 64:
             raise AppError("a read holds 1 to 64 items")
         body = self.call("POST", "/v1/read", {"reads": reads}, expect_ok=False)
         results = body.get("results")
-        if not isinstance(results, list) or len(results) != len(reads):
+        if set(body) != {"results"} or not isinstance(results, list) or len(results) != len(reads):
             raise AppError("LastDB returned an incomplete read")
-        return results
+        return [read_page(item) for item in results]
 
     def write(self, mutations):
         if not mutations:
             raise AppError("a write holds at least one mutation")
         body = self.call("POST", "/v1/write", {"mutations": mutations}, expect_ok=False)
-        if body.get("status") != "applied" or body.get("written") != len(mutations):
-            raise AppError("LastDB did not apply the write on this node")
         revisions = body.get("revisions")
-        if (not isinstance(revisions, list) or len(revisions) != len(mutations)
+        if (set(body) != {"status", "written", "revisions"}
+                or body.get("status") != "applied" or body.get("written") != len(mutations)
+                or not isinstance(revisions, list) or len(revisions) != len(mutations)
                 or any(not isinstance(item, str) or not item for item in revisions)):
             raise AppError("LastDB returned an incomplete write")
         return revisions
 
     def changes(self, database, *, after, schemas, limit=500):
         body = {"after": after, "limit": limit, "schemas": list(schemas), "database": database}
-        return self.call("POST", "/v1/x/changes", body, expect_ok=False)
+        page = self.call("POST", "/v1/x/changes", body, expect_ok=False)
+        if (not isinstance(page, dict)
+                or set(page) != {"id", "head", "through", "gap", "changes"}
+                or not isinstance(page.get("id"), str) or not page["id"]
+                or type(page.get("head")) is not int or type(page.get("through")) is not int
+                or type(page.get("gap")) is not bool or not isinstance(page.get("changes"), list)):
+            raise AppError("LastDB returned a changes page with no position")
+        for entry in page["changes"]:
+            if (not isinstance(entry, dict) or set(entry) != {"seq", "schema", "key", "deleted"}
+                    or type(entry.get("seq")) is not int or not isinstance(entry.get("schema"), str)
+                    or type(entry.get("deleted")) is not bool):
+                raise AppError("LastDB returned a changes page with no entries")
+            require_key(entry["key"])
+        return page
+
+    def databases_list(self):
+        """POST /v1/x/databases action list. The reply is a DatabasesListReply."""
+        body = self.call("POST", "/v1/x/databases", {"action": "list"})
+        rows = body.get("databases")
+        allowed = {"ok", "user_hash", "databases", "contact", "recipient_public_key"}
+        if (not isinstance(body.get("user_hash"), str) or not body["user_hash"]
+                or not isinstance(rows, list) or not set(body) <= allowed):
+            raise AppError("LastDB did not list databases")
+        for row in rows:
+            if not isinstance(row, dict) or not {"id", "name", "state"} <= set(row):
+                raise AppError("LastDB did not list databases")
+            if not isinstance(row["id"], str) or not row["id"]:
+                raise AppError("LastDB did not list databases")
+            if row["name"] is not None and not isinstance(row["name"], str):
+                raise AppError("LastDB did not list databases")
+        return body
 
     def database_id(self, selector):
         """The stable id of a database named or already identified by `selector`."""
-        body = self.call("POST", "/v1/x/databases", {"action": "list"}, expect_ok=False)
-        rows = body.get("databases")
-        if not isinstance(rows, list):
-            raise AppError("LastDB did not list databases")
+        rows = self.databases_list()["databases"]
         named = None
         for row in rows:
-            if not isinstance(row, dict):
-                continue
-            ident = row.get("id")
-            if not isinstance(ident, str) or not ident:
-                continue
+            ident = row["id"]
             if ident == selector:
                 return ident
             if row.get("name") == selector:
@@ -137,8 +179,81 @@ class Client:
 
     def node_public_key(self):
         """This node's public key, from the databases list on the app socket."""
-        body = self.call("POST", "/v1/x/databases", {"action": "list"}, expect_ok=False)
-        key = body.get("recipient_public_key")
+        key = self.databases_list().get("recipient_public_key")
         if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{64}", key) is None:
             raise AppError("LastDB did not return this node's public key")
         return key
+
+
+def nullable_str(value):
+    return value is None or isinstance(value, str)
+
+
+def require_key(key):
+    """A reply Key: hash and range, each a string or null."""
+    if not isinstance(key, dict) or set(key) != {"hash", "range"}:
+        raise AppError("LastDB returned an invalid key")
+    if not nullable_str(key["hash"]) or not nullable_str(key["range"]):
+        raise AppError("LastDB returned an invalid key")
+
+
+def require_file(info):
+    if info is None:
+        return
+    if not isinstance(info, dict) or not {"name", "media_type", "size", "local"} <= set(info):
+        raise AppError("LastDB returned an invalid record")
+    if (not nullable_str(info["name"]) or not nullable_str(info["media_type"])
+            or not nullable_str(info["local"]) or type(info["size"]) is not int):
+        raise AppError("LastDB returned an invalid record")
+    if "path" in info and not nullable_str(info["path"]):
+        raise AppError("LastDB returned an invalid record")
+
+
+def require_inline(info):
+    if info is None:
+        return
+    if not isinstance(info, dict) or set(info) != {"name", "media_type", "size", "sha256", "data"}:
+        raise AppError("LastDB returned an invalid record")
+    if (not nullable_str(info["name"]) or not nullable_str(info["media_type"])
+            or type(info["size"]) is not int or not isinstance(info["sha256"], str)
+            or not isinstance(info["data"], str)):
+        raise AppError("LastDB returned an invalid record")
+
+
+def require_record(row):
+    """A contract Record. file and inline_file are present, and null when absent."""
+    if (not isinstance(row, dict) or not RECORD_FIELDS <= set(row)
+            or not set(row) <= RECORD_FIELDS | RECORD_OPTIONAL):
+        raise AppError("LastDB returned an invalid record")
+    if not isinstance(row["revision"], str) or not row["revision"] or not isinstance(row["record"], dict):
+        raise AppError("LastDB returned an invalid record")
+    require_key(row["key"])
+    require_file(row["file"])
+    require_inline(row["inline_file"])
+    for name in RECORD_OPTIONAL:
+        if name in row and (not isinstance(row[name], str) or not row[name]):
+            raise AppError("LastDB returned an invalid record")
+
+
+def read_page(item):
+    """One ReadResult: a records page, a keys page, or an item ErrorEnvelope."""
+    if not isinstance(item, dict):
+        raise AppError("LastDB returned an invalid read result")
+    if set(item) == {"error"}:
+        error = item["error"]
+        code = error.get("code") if isinstance(error, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        if not isinstance(code, str) or not isinstance(message, str):
+            raise AppError("LastDB returned an invalid read result")
+        return item
+    if "next_cursor" not in item or not nullable_str(item.get("next_cursor")):
+        raise AppError("LastDB returned an invalid read cursor")
+    if set(item) == {"records", "next_cursor"} and isinstance(item["records"], list):
+        for row in item["records"]:
+            require_record(row)
+        return item
+    if set(item) == {"keys", "next_cursor"} and isinstance(item["keys"], list):
+        for key in item["keys"]:
+            require_key(key)
+        return item
+    raise AppError("LastDB returned a read result that is not a ReadRecordsPage or ReadKeysPage")

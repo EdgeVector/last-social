@@ -39,6 +39,8 @@ jobs:
 
   proof:
     name: Family database on LastDB stable
+    # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

@@ -40,11 +40,11 @@ def read_result(client, item):
     result = client.read([item])[0]
     if not isinstance(result, dict):
         raise AppError("LastDB returned an invalid read result")
-    if "error" in result:
+    if set(result) == {"error"}:
         error = result["error"]
-        if isinstance(error, dict):
-            raise AppError(error.get("message") or error.get("code") or "read failed")
-        raise AppError("read failed")
+        message = error.get("message") if isinstance(error, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        raise AppError(message or code or "read failed")
     return result
 
 
@@ -55,8 +55,10 @@ def one_row(schema, result):
     if not rows:
         raise AppError(f"no {schema} record at that key")
     row = rows[0]
-    fields = row.get("record") if isinstance(row, dict) else None
-    revision = row.get("revision") if isinstance(row, dict) else None
+    if not isinstance(row, dict) or not {"key", "revision", "record", "file", "inline_file"} <= set(row):
+        raise AppError("LastDB returned an invalid record")
+    fields = row["record"]
+    revision = row["revision"]
     if not isinstance(fields, dict) or not isinstance(revision, str) or not revision:
         raise AppError("LastDB returned an invalid record")
     return row
