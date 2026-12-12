@@ -111,6 +111,8 @@ jobs:
         with:
           app-id: people
           path: ${{ runner.temp }}/people
+          # People 2 declares app API 2. The registry files it in the app API 2 list.
+          api-version: "2"
       - name: Restore a family database onto a fresh node
         env:
           PEOPLE_SOURCE: ${{ steps.people.outputs.path }}
