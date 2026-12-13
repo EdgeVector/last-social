@@ -40,7 +40,7 @@ People installs these seven schemas in namespace `social`. The manifest lists th
 | `social/Member` | A member of the family database |
 
 `lastdb-app.json` requests read and write on those schemas, and the
-`databases` and `changes` extensions. It depends on People `^3.0.0`.
+`databases` and `changes` extensions. It depends on People `^4.0.0`.
 
 `album create` reads this node's public key from `GET /app/version` on the app
 socket (`node_key`) and stores that key as `added_by`. The node app requests
