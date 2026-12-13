@@ -3,7 +3,7 @@ name: Proof
 # Last Social on the source commit of the released stable LastDB and of the
 # newest nightly LastDB. The published binary is Apple silicon only, so this
 # Ubuntu job builds that commit and runs the node proof here. The nightly lane
-# is the app API 3 proof; stable LastDB is 0.23.x (app API 1). Trigger on a
+# is the app API 5 proof. Trigger on a
 # pull request, so a fork cannot read credentials. This workflow names no secret.
 
 on:
@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         lastdb: [stable, nightly]
-    # Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release.
+    # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
     continue-on-error: ${{ matrix.lastdb == 'stable' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -127,10 +127,8 @@ jobs:
         with:
           app-id: people
           path: ${{ runner.temp }}/people
-          # People 3 declares app API 3. The registry files it in the app API 3 list.
-          api-version: "3"
-          # No stable app API 3 list exists until a stable LastDB with app API 3 ships, so read
-          # the next list; return to the default stable channel after that release.
+          # People 4 declares app API 5. Read the next list until that API is stable.
+          api-version: "5"
           channel: next
       - name: Restore a family database onto a fresh node
         env:

@@ -1,7 +1,6 @@
 """Run one Last Social command."""
 
 from albums import create_album, open_photo
-from client import APP_API_VERSION
 from errors import AppError
 from feed import load_feed
 from posts import create_post
@@ -19,10 +18,6 @@ def database_name(value):
 
 def check(client):
     version = client.version()
-    app_api = version.get("app_api_version")
-    if app_api != APP_API_VERSION:
-        raise AppError(
-            f"Last Social requires LastDB app API {APP_API_VERSION}; this node speaks app API {app_api}")
     extensions = version.get("extensions")
     if not isinstance(extensions, list):
         raise AppError("LastDB did not list its app extensions")

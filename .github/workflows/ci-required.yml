@@ -27,6 +27,18 @@ jobs:
           fail-on-findings: "true"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.9"
+      - name: Check the pinned generated LastDB client
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+        run: |
+          set -euo pipefail
+          revision="$(python3 -c 'import json; print(json.load(open("lastdb-python-sdk.json"))["revision"])')"
+          source="$(python3 -c 'import json; print(json.load(open("lastdb-python-sdk.json"))["source"])')"
+          checkout="$RUNNER_TEMP/lastdb-sdk-source"
+          git clone --no-checkout --filter=blob:none "$source" "$checkout"
+          git -C "$checkout" checkout --detach "$revision"
+          test "$(git -C "$checkout" rev-parse HEAD)" = "$revision"
+          python3 "$checkout/scripts/ci/python_sdk_gen.py" --check --output src/lastdb_app_python.py
       - name: Check manifest and Python sources
         run: python3 -B ci/proof.py --static
