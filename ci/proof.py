@@ -21,7 +21,6 @@ from __future__ import annotations
 import base64
 from datetime import datetime
 import hashlib
-import http.client
 import json
 import os
 from pathlib import Path
@@ -37,6 +36,9 @@ import threading
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from lastdb_app_python import ApiError, ContractError, LastDbClient, TransportError  # noqa: E402
+
 SCHEMAS = (
     "social/Album",
     "social/AlbumItem",
@@ -338,34 +340,6 @@ def stop_process(process):
         process.wait(timeout=15)
 
 
-def unix_json(sock, method, path, body):
-    class Connection(http.client.HTTPConnection):
-        def __init__(self):
-            super().__init__("localhost", timeout=10)
-            self.socket_path = str(sock)
-
-        def connect(self):
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.settimeout(10)
-            self.sock.connect(self.socket_path)
-
-    payload = None if body is None else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json", "X-LastDB-Client": "last-social-proof"}
-    connection = Connection()
-    try:
-        connection.request(method, path, payload, headers)
-        response = connection.getresponse()
-        raw = response.read(8 * 1024 * 1024)
-        status = response.status
-    finally:
-        connection.close()
-    try:
-        parsed = json.loads(raw)
-    except (ValueError, UnicodeError):
-        parsed = None
-    return status, parsed
-
-
 def node_ready(home):
     """The node is up when `lastdb status --json` reports it running. Returns its owner socket."""
     body = node_status(home)
@@ -614,37 +588,43 @@ def photo_bytes(home, photo_id, secret, destination, selector="family"):
     return "gap", False
 
 
-def owner_file(home, database, photo_id, directory):
-    """Use the source-only file_dir member of the app read on the owner socket."""
-    # app-ci-rules-ok: owner file_dir measures the documented gap; the app has no cloud fetch
-    # contract-raw: generated SDK omits the source-only file_dir member of this read request
-    route = "/app/read"
-    status, body = unix_json(owner_socket(home), "POST", route, {"reads": [{
+def owner_files(home, database, photo_ids, directory):
+    """Fetch the missing originals in one owner read and verify every file."""
+    client = LastDbClient(socket_path=str(owner_socket(home)), app_id="", timeout=10)
+    reads = [{
         "database": database,
         "schema": "social/Photo",
         "key": {"hash": photo_id},
         "file": True,
         "file_dir": str(directory),
-    }]})
-    require(status == 200 and isinstance(body, dict), "the owner socket did not read the photo")
-    results = body.get("results")
-    require(isinstance(results, list) and results and "error" not in results[0], "the owner socket refused the photo")
-    placed = directory / photo_id
-    require(placed.is_file(), "the owner socket did not write the original")
-    require(hashlib.sha256(placed.read_bytes()).hexdigest() == photo_id, "the owner file differs from the photo key")
+    } for photo_id in photo_ids]
+    try:
+        body = client.call("read", {"reads": reads}, headers={"X-LastDB-Client": "last-social-proof"})
+    except (ApiError, ContractError, TransportError) as error:
+        raise ProofError(f"owner photo read failed ({type(error).__name__})") from error
+    results = body["results"]
+    require(len(results) == len(reads), "the owner socket returned an incomplete photo batch")
+    for photo_id, result in zip(photo_ids, results):
+        require("error" not in result, "the owner socket refused the photo")
+        placed = directory / photo_id
+        require(placed.is_file(), "the owner socket did not write the original")
+        require(hashlib.sha256(placed.read_bytes()).hexdigest() == photo_id, "the owner file differs from the photo key")
 
 
 def prove_originals(home, database, photo_ids, secret, selector="family"):
     directory = Path(tempfile.mkdtemp(prefix="last-social-open-", dir="/tmp"))
     os.chmod(directory, 0o700)
     how = []
+    missing = []
     try:
         for photo_id in photo_ids:
             kind, local = photo_bytes(home, photo_id, secret, directory / photo_id, selector)
             if kind == "gap":
-                owner_file(home, database, photo_id, directory)
+                missing.append(photo_id)
                 kind = "owner-file-dir"
             how.append((kind, local))
+        if missing:
+            owner_files(home, database, missing, directory)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
     return how
