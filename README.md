@@ -40,24 +40,25 @@ People installs these seven schemas in namespace `social`. The manifest lists th
 | `social/Member` | A member of the family database |
 
 `lastdb-app.json` requests read and write on those schemas, and the
-`databases`, `changes` and `mailbox` extensions. It depends on People `^2.0.0`.
+`databases` and `changes` extensions. It depends on People `^3.0.0`.
 
-The node app in `src/` uses one mailbox action, `identity`. `album create`
-reads this node's public key from it (`node_key`) and stores that key as
-`added_by`. It signs, sends and opens no mailbox message. It runs no `lastdb`
+`album create` reads this node's public key from `GET /v1/version` on the app
+socket (`node_key`) and stores that key as `added_by`. The node app requests
+no mailbox extension and signs, sends and opens no mailbox message. It runs no `lastdb`
 contact command and reads no contact from the database list. A contact, the
 signed key card one person gives another, is made by People:
 `people contact --out FILE`.
 
 ## Run it locally
 
-Use a LastDB that speaks API 62 and binds app API 2 (`lastdb_api` 2.0.0), and Python 3. Album thumbnails need
+Use a LastDB that binds app API 3 (`lastdb_api` 3.0.0), and Python 3. Album thumbnails need
 [Pillow](https://pypi.org/project/Pillow/) (`pip install pillow`). The published
 LastDB binary is Apple silicon only
 ([lastdb #1985](https://github.com/EdgeVector/lastdb/issues/1985)). This repo's
 CI checks the sources on Ubuntu and runs the node proof on Ubuntu against the
-source commit named by that stable release. The stable proof is advisory until
-a stable LastDB with app API 2 ships.
+source commits named by the newest stable and nightly releases. The nightly
+proof is the app API 3 gate; the stable proof is advisory until a stable LastDB
+with app API 3 ships.
 
 From this checkout:
 
@@ -73,11 +74,11 @@ lastdb dev exec owner -- lastdb --db family app run last-social \
   last-social feed --db family
 ```
 
-People 2.0.0 or a later 2.x release that still ships `last-social-v1` is the
+People 3.0.0 or a later 3.x release that still ships `last-social-v1` is the
 setup source. Creating the database runs on the owner socket, which is what
 `lastdb dev exec owner` provides. `--accept-install` is the owner's consent
 for that install, including read and write of the social schemas and the
-mailbox extension. It does not
+`databases` and `changes` extensions. It does not
 skip signature checks on a registry release. `lastdb dev install owner .` is
 the shorter local grant registration; `lastdb app run` starts from the managed
 checkout install above.

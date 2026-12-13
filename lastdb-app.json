@@ -1,7 +1,7 @@
 {
   "app_id": "last-social",
-  "app_api_version": 2,
-  "version": "0.3.0",
+  "app_api_version": 3,
+  "version": "0.4.0",
   "source": "https://github.com/EdgeVector/last-social.git",
   "audience": "public",
   "metadata": {
@@ -17,7 +17,7 @@
     "entrypoint": "src/last-social"
   },
   "dependencies": {
-    "people": "^2.0.0"
+    "people": "^3.0.0"
   },
   "schemas": [
     {
@@ -278,8 +278,7 @@
     ],
     "extensions": [
       "databases",
-      "changes",
-      "mailbox"
+      "changes"
     ]
   },
   "install": {
