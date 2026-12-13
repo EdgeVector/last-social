@@ -658,10 +658,11 @@ def prove_node():
     people = people_release()
     version = run(["lastdb", "--version"], timeout=20, echo=False).stdout.strip()
     print(f"lastdb version: {version}", flush=True)
-    stable = os.environ.get("LASTDB_STABLE_VERSION")
+    release = os.environ.get("LASTDB_RELEASE_VERSION")
+    channel = os.environ.get("LASTDB_CHANNEL")
     source = os.environ.get("LASTDB_SOURCE_COMMIT")
-    if stable and source:
-        print(f"released stable LastDB {stable} source {source}", flush=True)
+    if release and channel and source:
+        print(f"released {channel} LastDB {release} source {source}", flush=True)
     link_launcher()
     root = Path(tempfile.mkdtemp(prefix="ls-m1-", dir="/tmp"))
     os.chmod(root, 0o700)
@@ -823,15 +824,15 @@ def compile_sources():
     manifest_text = (ROOT / "lastdb-app.json").read_text(encoding="utf-8")
     manifest = json.loads(manifest_text)
     require(manifest["app_id"] == "last-social", "app_id is not last-social")
-    require(manifest.get("app_api_version") == 2, "app_api_version is not 2")
+    require(manifest.get("app_api_version") == 3, "app_api_version is not 3")
     require(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version") or "") is not None, "version is not semver")
     require("alternates" not in manifest_text, "the manifest names alternates")
     require("field_data_classifications" not in manifest_text, "the manifest names field_data_classifications")
-    require(manifest["dependencies"] == {"people": "^2.0.0"}, "dependencies are not people ^2.0.0")
+    require(manifest["dependencies"] == {"people": "^3.0.0"}, "dependencies are not people ^3.0.0")
     require(manifest["access"]["read"] == list(SCHEMAS), "access.read is not the seven social schemas")
     require(manifest["access"]["write"] == list(SCHEMAS), "access.write is not the seven social schemas")
-    require(manifest["access"]["extensions"] == ["databases", "changes", "mailbox"],
-            "extensions are not databases, changes and mailbox")
+    require(manifest["access"]["extensions"] == ["databases", "changes"],
+            "extensions are not databases and changes")
     declared = [item.get("name") for item in manifest.get("schemas") or []]
     require(declared == list(SCHEMAS), "schemas must list the seven social definitions and nothing else")
     for schema in manifest["schemas"]:
@@ -857,9 +858,11 @@ def compile_sources():
             "the workflow must not use a macOS runner")
     require(re.search(r"(?m)^\s*(sleep|wait)\b", workflow) is None, "the workflow waits")
     require(workflow.count("continue-on-error:") == 1, "only the stable LastDB lane is advisory")
-    require("continue-on-error: true" in workflow, "the stable LastDB lane must stay advisory")
+    require("continue-on-error: ${{ matrix.lastdb == 'stable' }}" in workflow,
+            "the stable LastDB lane must stay advisory and the nightly lane must gate")
+    require("lastdb: [stable, nightly]" in workflow, "the proof must run on LastDB stable and nightly")
     require(
-        "Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release."
+        "Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release."
         in workflow,
         "the stable lane note is missing")
     proof = Path(__file__).read_text(encoding="utf-8")
@@ -870,12 +873,13 @@ def compile_sources():
     require("pip install pillow" in (ROOT / "src" / "photos.py").read_text(encoding="utf-8"),
             "album create does not name its thumbnail dependency")
     client = (ROOT / "src" / "client.py").read_text(encoding="utf-8")
-    require("API_VERSION = 62" in client, "the client is not pinned to LastDB API 62")
-    require("lastdb_api 2.0.0" in client, "the client is not pinned to lastdb_api 2.0.0")
-    require("lastdb_api 1.0.0" not in client, "the client still names lastdb_api 1.0.0")
-    # The node key comes from mailbox identity. LastDB removes its contact
+    require("APP_API_VERSION = 3" in client, "the client is not pinned to LastDB app API 3")
+    require("lastdb_api 3.0.0" in client, "the client is not pinned to lastdb_api 3.0.0")
+    for old in ("lastdb_api 1.0.0", "lastdb_api 2.0.0", "/api/version", "/v1/x/mailbox"):
+        require(old not in client, f"the client still names {old}")
+    # The node key comes from GET /v1/version. LastDB removes its contact
     # command and the contact members of the database list reply.
-    require('"action": "identity"' in client, "the client does not read the mailbox identity")
+    require('"/v1/version"' in client, "the client does not read GET /v1/version")
     for name, text in (("the client", client), ("the proof", proof)):
         for gone in ("recipient_" + "public_key", '"share", ' + '"contact"', "verify-" + "contact"):
             require(gone not in text, f"{name} still uses the LastDB contact ({gone})")

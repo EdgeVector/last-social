@@ -1,11 +1,11 @@
 """Last Social's connection to the app socket.
 
 Record reads and writes use POST /v1/read and POST /v1/write. The local feed
-uses POST /v1/x/changes. This node's public key is node_key of POST
-/v1/x/mailbox action identity. The launcher sets LASTDB_SOCKET_PATH,
+uses POST /v1/x/changes. This node's public key is node_key of GET
+/v1/version. The launcher sets LASTDB_SOCKET_PATH,
 LASTDB_APP and LASTDB_APP_DATA. This client does not open the owner socket.
 
-Every request and reply is a type of LastDB app API 2 (lastdb_api 2.0.0).
+Every request and reply is a type of LastDB app API 3 (lastdb_api 3.0.0).
 A refusal at any status is an ErrorEnvelope. ReadReply and WriteResult have
 no ok member. A read item is a ReadRecordsPage, a ReadKeysPage, or an item
 ErrorEnvelope.
@@ -24,9 +24,10 @@ import socket
 from errors import AppError
 
 
-# lastdb_api 2.0.0 speaks one node API version (62) and app API 2. There is no range.
-API_VERSION = 62
-APP_API_VERSION = 2
+# lastdb_api 3.0.0 binds app API 3. There is no range. The app socket does not
+# tell an app the node's own api_version.
+APP_API_VERSION = 3
+VERSION_FIELDS = frozenset({"app_api_version", "node_key", "build", "capabilities", "extensions"})
 RECORD_FIELDS = frozenset({"key", "revision", "record", "file", "inline_file"})
 RECORD_OPTIONAL = frozenset({"created_by", "updated_by"})
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -100,14 +101,16 @@ class Client:
         return result
 
     def version(self):
-        """GET /api/version. The reply is a VersionReply, including app_api_version."""
-        body = self.call("GET", "/api/version")
-        if set(body) != {"ok", "api_version", "build", "capabilities", "extensions", "instance_id", "app_api_version"}:
-            raise AppError("LastDB returned an invalid VersionReply")
-        if (type(body.get("api_version")) is not int or type(body.get("app_api_version")) is not int
-                or not isinstance(body.get("build"), str) or not isinstance(body.get("instance_id"), str)
-                or not isinstance(body.get("capabilities"), dict) or not isinstance(body.get("extensions"), list)):
-            raise AppError("LastDB returned an invalid VersionReply")
+        """GET /v1/version. The reply is an AppVersionReply: app_api_version, node_key,
+        build, and capabilities and extensions as lists of names."""
+        body = self.call("GET", "/v1/version", expect_ok=False)
+        if set(body) != VERSION_FIELDS:
+            raise AppError("LastDB returned an invalid AppVersionReply")
+        if (type(body.get("app_api_version")) is not int or not isinstance(body.get("build"), str)
+                or not isinstance(body.get("node_key"), str) or HEX64.fullmatch(body["node_key"]) is None
+                or not isinstance(body.get("capabilities"), list) or not isinstance(body.get("extensions"), list)
+                or any(not isinstance(name, str) for name in [*body["capabilities"], *body["extensions"]])):
+            raise AppError("LastDB returned an invalid AppVersionReply")
         return body
 
     def read(self, reads):
@@ -182,19 +185,9 @@ class Client:
             return named
         raise AppError(f"no database named {selector}")
 
-    def mailbox_identity(self):
-        """POST /v1/x/mailbox action identity. The reply is a MailboxIdentityReply."""
-        body = self.call("POST", "/v1/x/mailbox", {"action": "identity"})
-        if (set(body) != {"ok", "node_key", "encryption_key", "device_id", "environment"}
-                or body.get("environment") not in ("dev", "prod")
-                or any(not isinstance(body.get(name), str) or HEX64.fullmatch(body[name]) is None
-                       for name in ("node_key", "encryption_key", "device_id"))):
-            raise AppError("LastDB returned an invalid mailbox identity")
-        return body
-
     def node_public_key(self):
-        """This node's public key: node_key of the mailbox identity on the app socket."""
-        return self.mailbox_identity()["node_key"]
+        """This node's public key: node_key of GET /v1/version on the app socket."""
+        return self.version()["node_key"]
 
 
 def nullable_str(value):
