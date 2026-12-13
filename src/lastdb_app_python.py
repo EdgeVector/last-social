@@ -15,6 +15,32 @@ from pathlib import Path
 from typing import Any, Literal, Mapping, Optional, TypedDict, Union
 from urllib.parse import quote, urlencode
 
+ERROR_HTTP_STATUS = {'birth_pending': 503,
+ 'busy': 503,
+ 'cas_conflict': 409,
+ 'compaction_behind': 503,
+ 'conflict': 409,
+ 'expected_state_mismatch': 409,
+ 'field_value_too_large': 413,
+ 'internal': 500,
+ 'invalid_request': 400,
+ 'invalid_share_configuration': 400,
+ 'key_filling': 400,
+ 'no_cloud_account': 409,
+ 'not_found': 404,
+ 'not_record_creator': 403,
+ 'payment_required': 402,
+ 'permission_denied': 403,
+ 'read_resource_limit': 400,
+ 'schema_absent': 404,
+ 'schema_blocked': 503,
+ 'share_configuration_unconfirmed': 503,
+ 'storage_full': 507,
+ 'too_large': 413,
+ 'unknown_fields': 400,
+ 'upgrading': 503,
+ 'version_mismatch': 409,
+ 'write_resource_limit': 503}
 APP_API_VERSION = 5
 SOCKET_RULE = {'app_env': 'LASTDB_APP',
  'app_socket': 'apps.sock',
@@ -2541,13 +2567,27 @@ class LastDbClient:
             path = str(Path(home or (Path.home() / SOCKET_RULE["default_home"])) /
                        SOCKET_RULE["owner_socket"])
         self.socket_path = str(Path(path).expanduser())
-        self.app_id = app_id or env.get(SOCKET_RULE["app_env"])
+        # Like the TypeScript SDK, distinguish inheritance from an explicit empty identity.
+        selected = env.get(SOCKET_RULE["app_env"]) if app_id is None else app_id
+        self.app_id = selected if selected and selected.strip() else None
         self.timeout = timeout
 
     def call(self, operation_id: str, request: Optional[Mapping[str, Any]] = None, *,
              path_params: Optional[Mapping[str, str]] = None,
              query: Optional[Mapping[str, Any]] = None,
              headers: Optional[Mapping[str, str]] = None) -> Any:
+        _, decoded = self.call_with_status(
+            operation_id, request, path_params=path_params, query=query, headers=headers,
+        )
+        return decoded
+
+    def call_with_status(
+        self, operation_id: str, request: Optional[Mapping[str, Any]] = None, *,
+        path_params: Optional[Mapping[str, str]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        headers: Optional[Mapping[str, str]] = None,
+    ) -> tuple[int, Any]:
+        """Return the declared success status and validated reply, including pending writes."""
         route = ROUTES.get(operation_id)
         if route is None:
             raise ContractError(f"unknown app operation {operation_id!r}")
@@ -2633,6 +2673,9 @@ class LastDbClient:
             problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} refusal")
             if problem:
                 raise ContractError(problem)
+            code = decoded["error"]["code"]
+            if ERROR_HTTP_STATUS[code] != status:
+                raise ContractError(f"{operation_id}: HTTP {status} does not match {code}")
             raise ApiError(operation_id, status, decoded, retry_after)
         action = body.get("action") if body else None
         if isinstance(action, str):
@@ -2640,7 +2683,7 @@ class LastDbClient:
         problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} reply")
         if problem:
             raise ContractError(problem)
-        return decoded
+        return status, decoded
 
     def check_version(self) -> Any:
         reply = self.call("appVersion")
