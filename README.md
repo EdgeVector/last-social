@@ -42,7 +42,7 @@ People installs these seven schemas in namespace `social`. The manifest lists th
 `lastdb-app.json` requests read and write on those schemas, and the
 `databases` and `changes` extensions. It depends on People `^3.0.0`.
 
-`album create` reads this node's public key from `GET /v1/version` on the app
+`album create` reads this node's public key from `GET /app/version` on the app
 socket (`node_key`) and stores that key as `added_by`. The node app requests
 no mailbox extension and signs, sends and opens no mailbox message. It runs no `lastdb`
 contact command and reads no contact from the database list. A contact, the
@@ -51,14 +51,16 @@ signed key card one person gives another, is made by People:
 
 ## Run it locally
 
-Use a LastDB that binds app API 3 (`lastdb_api` 3.0.0), and Python 3. Album thumbnails need
+Use a LastDB that binds app API 5. Last Social uses a synchronous Python client generated from
+the LastDB app contract at the pinned source in `lastdb-python-sdk.json`. It does not download a
+client at runtime. Python 3.9 or later is required. Album thumbnails need
 [Pillow](https://pypi.org/project/Pillow/) (`pip install pillow`). The published
 LastDB binary is Apple silicon only
 ([lastdb #1985](https://github.com/EdgeVector/lastdb/issues/1985)). This repo's
 CI checks the sources on Ubuntu and runs the node proof on Ubuntu against the
 source commits named by the newest stable and nightly releases. The nightly
-proof is the app API 3 gate; the stable proof is advisory until a stable LastDB
-with app API 3 ships.
+proof is the app API 5 gate; the stable proof stays advisory until a stable LastDB
+with app API 5 ships.
 
 From this checkout:
 
@@ -74,7 +76,7 @@ lastdb dev exec owner -- lastdb --db family app run last-social \
   last-social feed --db family
 ```
 
-People 3.0.0 or a later 3.x release that still ships `last-social-v1` is the
+People 4.0.0 or a later 4.x release that still ships `last-social-v1` is the
 setup source. Creating the database runs on the owner socket, which is what
 `lastdb dev exec owner` provides. `--accept-install` is the owner's consent
 for that install, including read and write of the social schemas and the
@@ -116,8 +118,8 @@ milestone.
 last-social photo open PHOTO_ID --db family [--out original.jpg]
 ```
 
-`feed` lists post keys and reads those records (`POST /v1/read`). It also
-reads the local changes feed (`POST /v1/x/changes`) for this device's feed id.
+`feed` lists post keys and reads those records (`POST /app/read`). It also
+reads the local changes feed (`POST /app/x/changes`) for this device's feed id.
 That list is numbered on this device's author stream. A restore starts a new
 stream, so the list does not contain posts the snapshot already held. Order
 is `min(created_at, first_seen_at)`, newest first, 30 posts per page.

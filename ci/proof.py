@@ -615,9 +615,10 @@ def photo_bytes(home, photo_id, secret, destination, selector="family"):
 
 
 def owner_file(home, database, photo_id, directory):
-    """Place one original through the owner socket. This is not an app path."""
+    """Use the source-only file_dir member of the app read on the owner socket."""
     # app-ci-rules-ok: owner file_dir measures the documented gap; the app has no cloud fetch
-    route = "/v1/read"
+    # contract-raw: generated SDK omits the source-only file_dir member of this read request
+    route = "/app/read"
     status, body = unix_json(owner_socket(home), "POST", route, {"reads": [{
         "database": database,
         "schema": "social/Photo",
@@ -824,11 +825,11 @@ def compile_sources():
     manifest_text = (ROOT / "lastdb-app.json").read_text(encoding="utf-8")
     manifest = json.loads(manifest_text)
     require(manifest["app_id"] == "last-social", "app_id is not last-social")
-    require(manifest.get("app_api_version") == 3, "app_api_version is not 3")
+    require(manifest.get("app_api_version") == 5, "app_api_version is not 5")
     require(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version") or "") is not None, "version is not semver")
     require("alternates" not in manifest_text, "the manifest names alternates")
     require("field_data_classifications" not in manifest_text, "the manifest names field_data_classifications")
-    require(manifest["dependencies"] == {"people": "^3.0.0"}, "dependencies are not people ^3.0.0")
+    require(manifest["dependencies"] == {"people": "^4.0.0"}, "dependencies are not people ^4.0.0")
     require(manifest["access"]["read"] == list(SCHEMAS), "access.read is not the seven social schemas")
     require(manifest["access"]["write"] == list(SCHEMAS), "access.write is not the seven social schemas")
     require(manifest["access"]["extensions"] == ["databases", "changes"],
@@ -862,7 +863,7 @@ def compile_sources():
             "the stable LastDB lane must stay advisory and the nightly lane must gate")
     require("lastdb: [stable, nightly]" in workflow, "the proof must run on LastDB stable and nightly")
     require(
-        "Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release."
+        "Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
         in workflow,
         "the stable lane note is missing")
     proof = Path(__file__).read_text(encoding="utf-8")
@@ -873,13 +874,16 @@ def compile_sources():
     require("pip install pillow" in (ROOT / "src" / "photos.py").read_text(encoding="utf-8"),
             "album create does not name its thumbnail dependency")
     client = (ROOT / "src" / "client.py").read_text(encoding="utf-8")
-    require("APP_API_VERSION = 3" in client, "the client is not pinned to LastDB app API 3")
-    require("lastdb_api 3.0.0" in client, "the client is not pinned to lastdb_api 3.0.0")
-    for old in ("lastdb_api 1.0.0", "lastdb_api 2.0.0", "/api/version", "/v1/x/mailbox"):
+    require("APP_API_VERSION = 5" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
+            "the generated client is not pinned to LastDB app API 5")
+    require("lastdb_api 3.0.0" not in client, "the client still names lastdb_api 3.0.0")
+    for old in ("/v1/version", "/v1/read", "/v1/write", "/v1/x/changes"):
         require(old not in client, f"the client still names {old}")
-    # The node key comes from GET /v1/version. LastDB removes its contact
+    # The node key comes from GET /app/version. LastDB removes its contact
     # command and the contact members of the database list reply.
-    require('"/v1/version"' in client, "the client does not read GET /v1/version")
+    require("check_version()" in client
+            and "'appVersion'" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
+            "the client does not use the generated appVersion operation")
     for name, text in (("the client", client), ("the proof", proof)):
         for gone in ("recipient_" + "public_key", '"share", ' + '"contact"', "verify-" + "contact"):
             require(gone not in text, f"{name} still uses the LastDB contact ({gone})")
