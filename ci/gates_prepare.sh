@@ -20,8 +20,13 @@ printf 'PEOPLE_SOURCE=%s\n' "$people_abs" >>"${GITHUB_ENV:?}"
 export PEOPLE_SOURCE="$people_abs"
 
 # People 4.x App Registry extract is source-only; prepare the Rust CLI when present.
+# Keep cargo's target tree outside people-source: --from-checkout skips only a
+# root `target/`, and rust/people-core/target alone exceeds the 32 MiB limit.
 if [ -f people-source/scripts/registry-prepare.sh ]; then
+  export CARGO_TARGET_DIR="${RUNNER_TEMP:?}/people-cargo-target"
   (cd people-source && bash scripts/registry-prepare.sh)
+  test -x people-source/dist/people
+  rm -rf people-source/rust/people-core/target
 fi
 
 source="$RUNNER_TEMP/lastdb-source"
