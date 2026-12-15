@@ -201,7 +201,8 @@ def node_key(home):
     `people contact` runs as the installed People app through the launcher. On
     the owner socket People refuses to make a contact.
     """
-    directory = Path(tempfile.mkdtemp(prefix="last-social-contact-", dir="/tmp"))
+    # Resolve: on macOS /tmp is a symlink and lastdb refuses symlink path components.
+    directory = Path(tempfile.mkdtemp(prefix="last-social-contact-", dir="/tmp")).resolve()
     path = directory / "contact"
     try:
         result = run(
@@ -612,7 +613,7 @@ def owner_files(home, database, photo_ids, directory):
 
 
 def prove_originals(home, database, photo_ids, secret, selector="family"):
-    directory = Path(tempfile.mkdtemp(prefix="last-social-open-", dir="/tmp"))
+    directory = Path(tempfile.mkdtemp(prefix="last-social-open-", dir="/tmp")).resolve()
     os.chmod(directory, 0o700)
     how = []
     missing = []
@@ -645,7 +646,7 @@ def prove_node():
     if release and channel and source:
         print(f"released {channel} LastDB {release} source {source}", flush=True)
     link_launcher()
-    root = Path(tempfile.mkdtemp(prefix="ls-m1-", dir="/tmp"))
+    root = Path(tempfile.mkdtemp(prefix="ls-m1-", dir="/tmp")).resolve()
     os.chmod(root, 0o700)
     home_a = root / "A"
     phrase_file = home_a / "recovery-phrase.txt"
