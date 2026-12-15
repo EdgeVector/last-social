@@ -1,0 +1,26 @@
+name: Last Social product gates
+
+# Thin caller of shared LastDB dual gates (Tom, 2026-12-15).
+# Development (nightly) is required for merges via ci-required.
+# Release (stable) waits neutrally when Homebrew is behind app_api_version;
+# TestFlight / promotion consult that lane.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lastdb-gates:
+    name: LastDB product gates
+    permissions:
+      contents: read
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@d449647f04e8ff727484074a7ec23053bc2d6d7e
+    with:
+      setup-command: bash ci/gates_prepare.sh
+      command: bash ci/gates_command.sh
+      python-version: "3.12"
+      # Prebuilt lastdb/lastdbd on macos-15; setup builds reference_relay only.
+      timeout-minutes: 15
+      required-job-name: last-social-lastdb-gates-required

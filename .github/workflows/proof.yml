@@ -1,137 +1,22 @@
 name: Proof
 
-# Last Social on the source commit of the released stable LastDB and of the
-# newest nightly LastDB. The published binary is Apple silicon only, so this
-# Ubuntu job builds that commit and runs the node proof here. The nightly lane
-# is the app API 5 proof. Trigger on a
-# pull request, so a fork cannot read credentials. This workflow names no secret.
+# Retired as a standalone dual-lane workflow. The Family database proof now runs
+# through product-gates.yml → EdgeVector/.github app-lastdb-gates (nightly
+# required, Homebrew stable waiting). Keep this file only so historical links
+# and local docs that name Proof still resolve; it re-exports the shared gates.
+#
+# Static checks live in ci-required (python3 -B ci/proof.py --static).
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('proof-pr-{0}', github.event.pull_request.number) || format('proof-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  XDG_STATE_HOME: /tmp/lastdb-state
-  PYTHONPYCACHEPREFIX: /tmp/pycache
-
 jobs:
-  static:
-    name: Static checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Check the manifest and sources
-        run: python3 -B ci/proof.py --static
-
-  proof:
-    name: Family database on LastDB ${{ matrix.lastdb }}
-    strategy:
-      fail-fast: false
-      matrix:
-        lastdb: [stable, nightly]
-    # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
-    continue-on-error: ${{ matrix.lastdb == 'stable' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install Pillow
-        run: python3 -m pip install --quiet pillow
-      - name: Install Rust
-        run: |
-          set -euo pipefail
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Check out the released ${{ matrix.lastdb }} LastDB source
-        env:
-          GIT_TERMINAL_PROMPT: "0"
-          CHANNEL: ${{ matrix.lastdb }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          manifest="$RUNNER_TEMP/lastdb-$CHANNEL-manifest.json"
-          if [ "$CHANNEL" = stable ]; then
-            url=https://github.com/EdgeVector/homebrew-lastdb/releases/latest/download/lastdb-aarch64-apple-darwin.manifest.json
-          else
-            # The newest nightly, the same pick as EdgeVector/.github lastdb-node.
-            tag="$(gh release list -R EdgeVector/lastdb --limit 30 --json tagName,publishedAt \
-              --jq '[.[] | select(.tagName | startswith("nightly-"))] | sort_by(.publishedAt) | last | .tagName')"
-            test -n "$tag"
-            url="https://github.com/EdgeVector/lastdb/releases/download/$tag/lastdb-aarch64-apple-darwin.manifest.json"
-          fi
-          curl -fsSL -o "$manifest" "$url"
-          python3 - "$manifest" "$CHANNEL" << 'PY'
-          import json, pathlib, sys
-          body = json.loads(pathlib.Path(sys.argv[1]).read_text())
-          channel = sys.argv[2]
-          source = body["source_git_oid"]
-          version = body["version"]
-          if len(source) != 40 or any(ch not in "0123456789abcdef" for ch in source):
-              raise SystemExit(f"{channel} manifest has no source commit")
-          if not version:
-              raise SystemExit(f"{channel} manifest has no version")
-          path = pathlib.Path("/tmp/lastdb-release.env")
-          path.write_text(f"LASTDB_SOURCE_COMMIT={source}\nLASTDB_RELEASE_VERSION={version}\nLASTDB_CHANNEL={channel}\n")
-          print(f"released {channel} LastDB {version} source {source}")
-          PY
-          source="$(python3 -c 'import pathlib; print(pathlib.Path("/tmp/lastdb-release.env").read_text().splitlines()[0].split("=",1)[1])')"
-          checkout="$RUNNER_TEMP/lastdb-source"
-          env -u GH_TOKEN -u GITHUB_TOKEN git clone --no-checkout --filter=blob:none \
-            https://github.com/EdgeVector/lastdb.git "$checkout"
-          git -C "$checkout" checkout --detach "$source"
-          test "$(git -C "$checkout" rev-parse HEAD)" = "$source"
-          echo "LASTDB_SOURCE=$checkout" >> "$GITHUB_ENV"
-          cat /tmp/lastdb-release.env >> "$GITHUB_ENV"
-      - name: Cache the LastDB build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ${{ runner.temp }}/lastdb-source -> target
-          shared-key: lastdb-${{ matrix.lastdb }}-linux-release
-          # app-ci-rules-ok: cache policy, not a job gate; only main saves the shared build cache, and a branch run still builds and runs the proof
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdb, lastdbd, and reference_relay from that commit
-        working-directory: ${{ runner.temp }}/lastdb-source
-        env:
-          CARGO_TERM_COLOR: always
-          CARGO_BUILD_JOBS: "2"
-        run: |
-          set -euo pipefail
-          cargo build --locked --release -p lastdb_node --bin lastdb --bin lastdbd -p reference_relay --bin reference_relay
-          for name in lastdb lastdbd reference_relay; do
-            test -x "target/release/$name"
-          done
-          echo "$LASTDB_SOURCE/target/release" >> "$GITHUB_PATH"
-      - name: Fetch People from the App Registry
-        id: people
-        uses: EdgeVector/.github/app-dependency@bc8285c0c645c2c553f2a5f8fd7da29b7f5e7e7c
-        with:
-          app-id: people
-          path: ${{ runner.temp }}/people
-          # People 4 declares app API 5. Read the next list until that API is stable.
-          api-version: "5"
-          channel: next
-      - name: Restore a family database onto a fresh node
-        env:
-          PEOPLE_SOURCE: ${{ steps.people.outputs.path }}
-          PEOPLE_SHA: ${{ steps.people.outputs.sha }}
-        run: python3 -B ci/proof.py
+  lastdb-gates:
+    name: LastDB product gates
+    permissions:
+      contents: read
+    uses: ./.github/workflows/product-gates.yml
