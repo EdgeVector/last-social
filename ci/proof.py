@@ -10,10 +10,10 @@ carry this proof yet: a session node cannot start from a home made by
 to a file), and a session cannot add a home restored with `lastdb backup
 restore` on its relay. So this proof starts lastdbd itself, and both homes
 share one relay. `lastdb status --json` names each home's socket and says when
-the node runs. People is the App Registry release the workflow fetched with
-the app-dependency action. Nothing in this file sleeps. A command runs once.
+the node runs. People is the App Registry release gates_prepare fetched for
+app-lastdb-gates. Nothing in this file sleeps. A command runs once.
 
-On `--static` the file checks the manifest and the workflow.
+On `--static` the file checks the manifest and the dual-gate workflows.
 """
 
 from __future__ import annotations
@@ -830,22 +830,20 @@ def compile_sources():
     setup_text = (ROOT / "ios" / "LastSocial" / "last-social-v1.json").read_text(encoding="utf-8")
     require("alternates" not in setup_text and "field_data_classifications" not in setup_text,
             "the phone setup document names a removed schema field")
-    workflow = (ROOT / ".github" / "workflows" / "proof.yml").read_text(encoding="utf-8")
-    require(re.search(r"(?m)^  pull_request:\s*$", workflow) is not None, "the workflow must run on pull_request")
-    require("pull_request_target" not in workflow, "the workflow must not use pull_request_target")
-    require("secrets." not in workflow, "the workflow must not read repository secrets")
-    require("ubuntu-latest" in workflow, "the workflow must run on Ubuntu")
-    require("macos-latest" not in workflow and "macos-15" not in workflow and "macos-14" not in workflow,
-            "the workflow must not use a macOS runner")
-    require(re.search(r"(?m)^\s*(sleep|wait)\b", workflow) is None, "the workflow waits")
-    require(workflow.count("continue-on-error:") == 1, "only the stable LastDB lane is advisory")
-    require("continue-on-error: ${{ matrix.lastdb == 'stable' }}" in workflow,
-            "the stable LastDB lane must stay advisory and the nightly lane must gate")
-    require("lastdb: [stable, nightly]" in workflow, "the proof must run on LastDB stable and nightly")
-    require(
-        "Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
-        in workflow,
-        "the stable lane note is missing")
+    gates = (ROOT / ".github" / "workflows" / "product-gates.yml").read_text(encoding="utf-8")
+    required = (ROOT / ".github" / "workflows" / "ci-required.yml").read_text(encoding="utf-8")
+    pin = "d449647f04e8ff727484074a7ec23053bc2d6d7e"
+    require(f"app-lastdb-gates.yml@{pin}" in gates,
+            "product-gates must pin EdgeVector/.github app-lastdb-gates to the dual-gate squash")
+    require("pull_request_target" not in gates and "pull_request_target" not in required,
+            "CI must not use pull_request_target")
+    require("secrets." not in gates, "product-gates must not read repository secrets")
+    require(re.search(r"(?m)^\s*(sleep|wait)\b", gates) is None, "product-gates waits")
+    require("last-social-lastdb-gates-required" in gates, "the aggregate required job name is missing")
+    require("product-gates.yml" in required and "product-gates:" in required,
+            "ci-required must call product-gates")
+    require(re.search(r"(?m)^  pull_request:\s*$", required) is not None,
+            "ci-required must run on pull_request")
     proof = Path(__file__).read_text(encoding="utf-8")
     require(("time" + ".sleep") not in proof and ("asyncio" + ".sleep") not in proof, "the proof waits")
     require(not (ROOT / "tests").exists(), "this milestone has no unit tests")
@@ -867,7 +865,7 @@ def compile_sources():
     for name, text in (("the client", client), ("the proof", proof)):
         for gone in ("recipient_" + "public_key", '"share", ' + '"contact"', "verify-" + "contact"):
             require(gone not in text, f"{name} still uses the LastDB contact ({gone})")
-    allowed = {".py", ".json", ".yml", ".yaml", ".md", ".gitignore"}
+    allowed = {".py", ".json", ".yml", ".yaml", ".md", ".gitignore", ".sh", ".toml"}
     for path in ROOT.rglob("*"):
         if not path.is_file() or ".git" in path.parts or "__pycache__" in path.parts:
             continue
