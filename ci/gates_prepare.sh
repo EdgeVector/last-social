@@ -19,20 +19,10 @@ people_abs="$(cd people-source && pwd)"
 printf 'PEOPLE_SOURCE=%s\n' "$people_abs" >>"${GITHUB_ENV:?}"
 export PEOPLE_SOURCE="$people_abs"
 
-# People 4.x App Registry extract is source-only; prepare the Rust CLI when present.
-# Keep cargo's target tree outside people-source: --from-checkout skips only a
-# root `target/`, and rust/people-core/target alone exceeds the 32 MiB limit.
-# Scope CARGO_TARGET_DIR to this subshell so reference_relay still builds into
-# lastdb-source/target/release.
-if [ -f people-source/scripts/registry-prepare.sh ]; then
-  (
-    export CARGO_TARGET_DIR="${RUNNER_TEMP:?}/people-cargo-target"
-    cd people-source
-    bash scripts/registry-prepare.sh
-  )
-  test -x people-source/dist/people
-  rm -rf people-source/rust/people-core/target
-fi
+# People 4.x App Registry extract is source-only. Do not pre-run
+# scripts/registry-prepare.sh here: --from-checkout hashes the tree first, and
+# People's install prepare creates dist/people. Pre-building that binary makes
+# prepare overwrite a tracked file ("installed tracked source changed").
 
 source="$RUNNER_TEMP/lastdb-source"
 if [ ! -d "$source/.git" ]; then
