@@ -22,9 +22,14 @@ export PEOPLE_SOURCE="$people_abs"
 # People 4.x App Registry extract is source-only; prepare the Rust CLI when present.
 # Keep cargo's target tree outside people-source: --from-checkout skips only a
 # root `target/`, and rust/people-core/target alone exceeds the 32 MiB limit.
+# Scope CARGO_TARGET_DIR to this subshell so reference_relay still builds into
+# lastdb-source/target/release.
 if [ -f people-source/scripts/registry-prepare.sh ]; then
-  export CARGO_TARGET_DIR="${RUNNER_TEMP:?}/people-cargo-target"
-  (cd people-source && bash scripts/registry-prepare.sh)
+  (
+    export CARGO_TARGET_DIR="${RUNNER_TEMP:?}/people-cargo-target"
+    cd people-source
+    bash scripts/registry-prepare.sh
+  )
   test -x people-source/dist/people
   rm -rf people-source/rust/people-core/target
 fi
@@ -44,7 +49,7 @@ if [ -f "$source/rust-toolchain.toml" ]; then
   (cd "$source" && rustup toolchain install --profile minimal)
 fi
 (cd "$source" && rustup show active-toolchain)
-(cd "$source" && cargo build --locked --release -p reference_relay --bin reference_relay)
+(cd "$source" && env -u CARGO_TARGET_DIR cargo build --locked --release -p reference_relay --bin reference_relay)
 cp -f "$source/target/release/reference_relay" "$LASTDB_BIN/reference_relay"
 chmod 755 "$LASTDB_BIN/reference_relay"
 test -x "$LASTDB_BIN/reference_relay"
