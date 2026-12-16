@@ -331,7 +331,7 @@ final class Sharing: @unchecked Sendable {
             return nil
         case Self.joinPurpose:
             guard let existing, state.received[existing].state == "accepted",
-                  let link = payload["link"] as? String, link.hasPrefix("lastdb-read-v1.") else { return nil }
+                  let link = payload["link"] as? String, link.hasPrefix("lastdb-read-v2.") else { return nil }
             let name = Self.databaseName(for: contact(key)?.name ?? "")
             let added = try PhoneSession.redacted { try node.acceptLink(link: link, name: name) }
             state.received[existing].state = "joined"

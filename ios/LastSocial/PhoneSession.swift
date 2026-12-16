@@ -46,8 +46,7 @@ struct PhoneReport: Codable, Sendable {
     var photoRecordJSON: String
     var postRecordJSON: String
     var feed: [FeedEntry]
-    /// Set on a paired phone: when the pairing ends, in Unix ms.
-    var pairingExpiresMs: UInt64? = nil
+    var pairingCleanupPending: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case role
@@ -72,7 +71,7 @@ struct PhoneReport: Codable, Sendable {
         case photoRecordJSON = "photo_record_json"
         case postRecordJSON = "post_record_json"
         case feed
-        case pairingExpiresMs = "pairing_expires_ms"
+        case pairingCleanupPending = "pairing_cleanup_pending"
     }
 }
 
@@ -107,15 +106,6 @@ final class PhoneSession: @unchecked Sendable {
         let root = base.appendingPathComponent("LastSocial", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
-    }
-
-    static func proofURL() throws -> URL {
-        try supportRoot().appendingPathComponent("proof-result.json")
-    }
-
-    /// The proof copies this file to the other simulator. The app UI does not write it.
-    static func phraseHandoffURL() throws -> URL {
-        try supportRoot().appendingPathComponent("phrase-handoff")
     }
 
     static func relayURL() -> String? {
@@ -249,7 +239,6 @@ final class PhoneSession: @unchecked Sendable {
             postRecordJSON: posted.recordJSON,
             feed: readBack.feed
         )
-        try Self.writeProof(report)
         self.node = nil
         return PhoneSetup(report: report, imageJPEG: photo.jpeg)
     }
@@ -343,7 +332,6 @@ final class PhoneSession: @unchecked Sendable {
             postRecordJSON: readBack.postJSON,
             feed: readBack.feed
         )
-        try Self.writeProof(report)
         self.node = nil
         return PhoneSetup(report: report, imageJPEG: readBack.thumbnail)
     }
@@ -488,15 +476,6 @@ final class PhoneSession: @unchecked Sendable {
         return size
     }
 
-    private static func writeProof(_ report: PhoneReport) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(report)
-        let url = try proofURL()
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    }
-
     static func jsonObject(_ fields: [String: Any]) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
         guard let text = String(data: data, encoding: .utf8) else {
@@ -550,10 +529,6 @@ final class PhoneSession: @unchecked Sendable {
         return "\(String(chars[0..<8]))-\(String(chars[8..<12]))-\(String(chars[12..<16]))-\(String(chars[16..<20]))-\(String(chars[20..<32]))"
     }
 
-    /// `restoreFromRecoveryPhrase` blocks in `block_on` on the caller, and the
-    /// core's social proof gives that caller a 64 MiB stack. On the test
-    /// runner's main thread the same call also stops the runner from
-    /// answering, so xcodebuild treats the still-running restore as a crash.
     /// The main thread keeps its run loop alive until the core thread finishes.
     /// Run core work on a thread with a 64 MiB stack. Opening a node, a grant and a sync
     /// turn need more stack than a default thread or a Swift task has.
@@ -622,21 +597,21 @@ final class PhoneSession: @unchecked Sendable {
 
 // MARK: - Pairing with the owner's node
 
-/// The paired node seed and its end time, in the Keychain, this device only.
-/// The seed never goes to a file. The Keychain item is deleted when the
-/// pairing ends.
+/// New pairings persist on this device. Never reinterpret an expiring seed
+/// as a permanent credential, even when its end time is in the future.
 enum PairedSeedStore {
     private static let service = "com.edgevector.lastsocial.paired-node"
     private static let account = "node-seed"
 
     struct Stored: Codable {
         var seed: Data
-        var expiresMs: UInt64
+        var format: Int?
+        var expiresMs: UInt64?
+        var mailboxCleanupPending: Bool?
     }
 
     static func save(_ stored: Stored) throws {
         let data = try JSONEncoder().encode(stored)
-        delete()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -666,36 +641,20 @@ enum PairedSeedStore {
         guard status == errSecSuccess, let data = item as? Data else {
             throw PhoneError("the paired seed could not be read from the Keychain (\(status))")
         }
-        return try JSONDecoder().decode(Stored.self, from: data)
-    }
-
-    static func delete() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-    }
-}
-
-/// The pairing is over. The core deleted the paired home and this app
-/// deleted the Keychain seed. The person scans a new code to pair again.
-struct PairingEnded: Error, LocalizedError {
-    var errorDescription: String? {
-        "This phone's pairing with your node has ended. Run `lastdb pair qr` on your node and scan the new code."
+        let stored = try JSONDecoder().decode(Stored.self, from: data)
+        guard stored.format == 2, stored.expiresMs == nil, stored.seed.count == 32 else {
+            throw PhoneError("This device has an earlier pairing. Use the original app to finish it before pairing again.")
+        }
+        return stored
     }
 }
 
 extension PhoneSession {
-    /// The core's error text for an ended pairing (`lastdb_node::pairing::EXPIRED`).
-    static let pairingEndedText = "pairing has ended"
-
     static func pairedHomeURL() throws -> URL {
         try supportRoot().appendingPathComponent("paired", isDirectory: true)
     }
 
-    /// Pairing runs in the core, and the loopback mailbox exists only in the proof.
+    /// Use the configured loopback mailbox for local development.
     static func enablePairing() {
         suppressRecoveryPhraseLogging()
         setenv("LASTDB_PAIRING", "1", 1)
@@ -711,14 +670,15 @@ extension PhoneSession {
     }
 
     /// Scan text from `lastdb pair qr`: copy the node identity onto this phone,
-    /// store the seed and its end time in the Keychain, then sync Family and
+    /// store the seed in the device Keychain, then sync Family and
     /// Friends from the relay and read the feed.
     func pair(qr: String) throws -> PhoneSetup {
         var code = qr
         defer { code.removeAll(keepingCapacity: false) }
         Self.enablePairing()
         let home = try Self.pairedHomeURL()
-        if FileManager.default.fileExists(atPath: home.appendingPathComponent("log-sync").path) {
+        if try PairedSeedStore.load() != nil ||
+            FileManager.default.fileExists(atPath: home.appendingPathComponent("log-sync").path) {
             throw PhoneError("this phone is already paired")
         }
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -740,61 +700,23 @@ extension PhoneSession {
                 try pairingCommit(dataDir: home.path, payload: scanned.payload, fingerprint: scanned.fingerprint)
             }
         }
-        guard let expires = imported.expiresMs else {
-            throw PhoneError("this pairing has no end time; scan a code from `lastdb pair qr`")
-        }
-        try PairedSeedStore.save(PairedSeedStore.Stored(seed: imported.seed, expiresMs: expires))
-        return try Self.onCoreStack { try self.openPairedAndRead(expires: expires) }
+        let stored = PairedSeedStore.Stored(
+            seed: imported.seed, format: 2, expiresMs: nil, mailboxCleanupPending: imported.mailboxCleanup != nil
+        )
+        try PairedSeedStore.save(stored)
+        return try Self.onCoreStack { try self.openPairedAndRead(stored) }
     }
 
-    /// Open the stored pairing. Returns nil when this phone is not paired.
-    /// Throws `PairingEnded` once the end time has passed.
     func openStoredPairing() throws -> PhoneSetup? {
         guard let stored = try PairedSeedStore.load() else { return nil }
         Self.enablePairing()
-        return try Self.onCoreStack { try self.openPairedAndRead(expires: stored.expiresMs) }
+        return try Self.onCoreStack { try self.openPairedAndRead(stored) }
     }
 
-    /// The proof's check of the end: open with an end time already past.
-    /// The core deletes the paired home; this deletes the Keychain seed.
-    static func proveEnded() throws -> (homeDeleted: Bool, keychainCleared: Bool) {
-        guard let stored = try PairedSeedStore.load() else {
-            throw PhoneError("this phone is not paired")
-        }
-        let home = try pairedHomeURL()
-        let past = UInt64(Date().timeIntervalSince1970 * 1000) - 1
-        do {
-            _ = try Node.openPaired(dataDir: home.path, relayUrl: relayURL(), seed: stored.seed, expiresMs: past)
-            throw PhoneError("an ended pairing still opened")
-        } catch let error as PhoneError {
-            throw error
-        } catch {
-            guard error.localizedDescription.contains(pairingEndedText) else { throw error }
-            PairedSeedStore.delete()
-        }
-        let cleared = (try? PairedSeedStore.load()) == nil
-        return (!FileManager.default.fileExists(atPath: home.path), cleared)
-    }
-
-    private func openPairedAndRead(expires: UInt64) throws -> PhoneSetup {
-        guard let stored = try PairedSeedStore.load() else {
-            throw PhoneError("this phone is not paired")
-        }
+    private func openPairedAndRead(_ stored: PairedSeedStore.Stored) throws -> PhoneSetup {
         let home = try Self.pairedHomeURL()
-        let node: Node
-        do {
-            node = try Node.openPaired(
-                dataDir: home.path,
-                relayUrl: Self.relayURL(),
-                seed: stored.seed,
-                expiresMs: stored.expiresMs
-            )
-        } catch {
-            if error.localizedDescription.contains(Self.pairingEndedText) {
-                PairedSeedStore.delete()
-                throw PairingEnded()
-            }
-            throw PhoneError(Self.redact(error.localizedDescription))
+        let node = try Self.redacted {
+            try Node.openWithSeed(dataDir: home.path, relayUrl: Self.relayURL(), seed: stored.seed)
         }
         defer { try? node.close() }
         var family: DatabaseInfo?
@@ -845,9 +767,8 @@ extension PhoneSession {
             photoRecordJSON: readBack.photoJSON,
             postRecordJSON: post.recordJSON,
             feed: readBack.feed,
-            pairingExpiresMs: expires
+            pairingCleanupPending: stored.mailboxCleanupPending
         )
-        try Self.writeProof(report)
         return PhoneSetup(report: report, imageJPEG: readBack.thumbnail)
     }
 }

@@ -1,4 +1,4 @@
-"""Last Social's business adapter over the generated LastDB app API 5 client."""
+"""Last Social's business adapter over the generated LastDB app API 6 client."""
 
 from pathlib import Path
 import os
@@ -67,8 +67,8 @@ class Client:
     def read(self, reads):
         return self.call("read", {"reads": reads})["results"]
 
-    def write(self, mutations):
-        reply = self.call("write", {"mutations": mutations})
+    def write(self, database, mutations):
+        reply = self.call("write", {"database": database, "mutations": mutations})
         if reply.get("status") != "applied":
             raise AppError("LastDB queued this write; Last Social requires an applied write")
         return reply["revisions"]
@@ -98,4 +98,4 @@ class Client:
         raise AppError(f"no database named {selector}")
 
     def node_public_key(self):
-        return self.version()["node_key"]
+        return self.version()["signer"]

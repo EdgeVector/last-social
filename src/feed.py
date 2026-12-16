@@ -62,11 +62,11 @@ def rebuild_keys(client, database):
     found = []
     cursor = None
     for _ in range(1000):
-        item = {"database": database, "schema": POST, "keys_only": True, "limit": 1000}
+        item = {"database": database, "schema": POST, "kind": "key_list", "limit": 1000}
         if cursor:
             item["cursor"] = cursor
         page = client.read([item])[0]
-        if not isinstance(page, dict) or "error" in page:
+        if not isinstance(page, dict) or page.get("kind") != "keys":
             raise AppError("LastDB could not list post keys")
         keys = page.get("keys")
         if not isinstance(keys, list):
@@ -83,9 +83,9 @@ def read_posts(client, database, post_ids):
     rows = []
     for start in range(0, len(post_ids), 64):
         batch = post_ids[start:start + 64]
-        reads = [{"database": database, "schema": POST, "key": {"hash": post_id}} for post_id in batch]
+        reads = [{"database": database, "schema": POST, "kind": "key", "key": {"hash": post_id}} for post_id in batch]
         for post_id, result in zip(batch, client.read(reads)):
-            if not isinstance(result, dict) or "error" in result:
+            if not isinstance(result, dict) or result.get("kind") != "records":
                 continue
             records = result.get("records")
             if not isinstance(records, list) or not records:

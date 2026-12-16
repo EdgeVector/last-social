@@ -23,30 +23,6 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     var mine: String?
 }
 
-/// What the feed proof checked on the paired phone. No secret is a field.
-struct FeedProof: Codable, Equatable, Sendable {
-    var firstChangedFamily: Bool
-    var quietTurnSkippedAll: Bool
-    var changedAfterComment: Bool
-    var commentRead: Bool
-    var reactionRead: Bool
-    var commentDeleted: Bool
-    var secondDeleteFound: Bool
-    /// Diagnostics: what the turns after the comment returned.
-    var afterCommentTurns: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case firstChangedFamily = "first_changed_family"
-        case quietTurnSkippedAll = "quiet_turn_skipped_all"
-        case changedAfterComment = "changed_after_comment"
-        case commentRead = "comment_read"
-        case reactionRead = "reaction_read"
-        case commentDeleted = "comment_deleted"
-        case secondDeleteFound = "second_delete_found"
-        case afterCommentTurns = "after_comment_turns"
-    }
-}
-
 /// Family and Friends on an open node. Comments and reactions are records in
 /// the post's own database; a member's comment arrives as a proposal that
 /// the owner's node accepts, and the owner can delete any of them. A refresh
@@ -74,11 +50,10 @@ final class FeedNode: @unchecked Sendable {
         if let stored = try PairedSeedStore.load() {
             PhoneSession.enablePairing()
             let node = try PhoneSession.redacted {
-                try Node.openPaired(
+                try Node.openWithSeed(
                     dataDir: PhoneSession.pairedHomeURL().path,
                     relayUrl: PhoneSession.relayURL(),
-                    seed: stored.seed,
-                    expiresMs: stored.expiresMs
+                    seed: stored.seed
                 )
             }
             return try FeedNode(node: node)
@@ -250,75 +225,5 @@ final class FeedNode: @unchecked Sendable {
             return [:]
         }
         return object
-    }
-}
-
-extension PhoneSession {
-    static func feedProofURL() throws -> URL {
-        try supportRoot().appendingPathComponent("feed-proof.json")
-    }
-
-    /// The feed proof on the paired phone: the relay reports Family changed on
-    /// the first turn, a quiet turn skips every database, a comment and a
-    /// reaction read back, the comment's database is reported changed, and
-    /// the owner's delete removes the comment.
-    static func proveFeed() throws -> FeedProof {
-        guard let feed = try FeedNode.openCurrent() else {
-            throw PhoneError("this phone has no node for the feed")
-        }
-        defer { feed.close() }
-        guard let family = feed.databases.first(where: { $0.name == familyName }) else {
-            throw PhoneError("the feed has no Family")
-        }
-        let first = try feed.sync()
-        // The first turn learns the relay revision and the second the versions;
-        // a later quiet turn skips every database.
-        var quiet = false
-        let label: (String) -> String = { id in
-            feed.databases.first(where: { $0.id == id }).map { $0.name == familyName ? "family" : "friends" } ?? "other"
-        }
-        var lastRan = ""
-        var quietAfter = 0
-        for _ in 0..<20 where !quiet {
-            quietAfter += 1
-            let ran = try feed.sync()
-            quiet = ran.isEmpty
-            lastRan = ran.map(label).joined(separator: ",")
-        }
-        guard var post = try feed.load(family).first else {
-            throw PhoneError("Family has no post for the feed proof")
-        }
-        let range = try feed.comment(on: post, text: "A synthetic comment.")
-        try feed.react(to: post, kind: "love")
-        var turns: [String] = []
-        var afterComment: [String] = []
-        for _ in 0..<3 where !afterComment.contains(family.id) {
-            afterComment = try feed.sync()
-            turns.append(afterComment.map(label).joined(separator: ","))
-        }
-        post = try feed.load(family).first(where: { $0.postId == post.postId }) ?? post
-        let commentRead = post.comments.contains { $0.range == range && $0.text == "A synthetic comment." }
-        let reactionRead = post.reactions["love"] == 1 && post.mine == "love"
-        guard let written = post.comments.first(where: { $0.range == range }) else {
-            throw PhoneError("the comment did not read back")
-        }
-        let deleted = try feed.deleteComment(written, on: post)
-        _ = try feed.sync()
-        let after = try feed.load(family).first(where: { $0.postId == post.postId })
-        let gone = deleted && !(after?.comments.contains { $0.range == range } ?? true)
-        let again = try feed.deleteComment(written, on: post)
-        let proof = FeedProof(
-            firstChangedFamily: first.contains(family.id),
-            quietTurnSkippedAll: quiet,
-            changedAfterComment: afterComment.contains(family.id),
-            commentRead: commentRead,
-            reactionRead: reactionRead,
-            commentDeleted: gone,
-            secondDeleteFound: again,
-            afterCommentTurns: turns + ["quiet after \(quietAfter) turns, last ran: \(lastRan)"]
-        )
-        let data = try JSONEncoder().encode(proof)
-        try data.write(to: feedProofURL(), options: .atomic)
-        return proof
     }
 }

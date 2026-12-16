@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.9"
+      - name: Verify release version sources
+        run: python3 scripts/check-app-versioning.py
       - name: Check the pinned generated LastDB client
         env:
           PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache

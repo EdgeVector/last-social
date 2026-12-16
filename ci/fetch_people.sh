@@ -24,7 +24,7 @@ GITHUB_OUTPUT="$out" "$py" "$root/app-dependency/fetch.py" \
   --app-id people \
   --path people-source \
   --channel next \
-  --api-version 5
+  --api-version "$(jq -er '.app_api_version' lastdb-app.json)"
 
 # Map fetch outputs into PEOPLE_* for this step and later steps.
 # GITHUB_ENV alone is next-step only; gates_prepare reads PEOPLE_SHA in-process.

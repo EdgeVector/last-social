@@ -38,7 +38,7 @@ def node_key(client):
 
 def find_photo(client, database, photo_id):
     """The Photo already stored at this content hash, or None."""
-    result = read_result(client, {"database": database, "schema": PHOTO, "key": {"hash": photo_id}})
+    result = read_result(client, {"kind": "key", "database": database, "schema": PHOTO, "key": {"hash": photo_id}})
     rows = result.get("records")
     if not isinstance(rows, list):
         raise AppError("LastDB returned a read result with no records")

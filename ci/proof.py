@@ -593,6 +593,7 @@ def owner_files(home, database, photo_ids, directory):
     """Fetch the missing originals in one owner read and verify every file."""
     client = LastDbClient(socket_path=str(owner_socket(home)), app_id="", timeout=10)
     reads = [{
+        "kind": "key",
         "database": database,
         "schema": "social/Photo",
         "key": {"hash": photo_id},
@@ -606,7 +607,7 @@ def owner_files(home, database, photo_ids, directory):
     results = body["results"]
     require(len(results) == len(reads), "the owner socket returned an incomplete photo batch")
     for photo_id, result in zip(photo_ids, results):
-        require("error" not in result, "the owner socket refused the photo")
+        require(result.get("kind") == "records", "the owner socket refused the photo")
         placed = directory / photo_id
         require(placed.is_file(), "the owner socket did not write the original")
         require(hashlib.sha256(placed.read_bytes()).hexdigest() == photo_id, "the owner file differs from the photo key")
@@ -806,11 +807,11 @@ def compile_sources():
     manifest_text = (ROOT / "lastdb-app.json").read_text(encoding="utf-8")
     manifest = json.loads(manifest_text)
     require(manifest["app_id"] == "last-social", "app_id is not last-social")
-    require(manifest.get("app_api_version") == 5, "app_api_version is not 5")
+    require(manifest.get("app_api_version") == 6, "app_api_version is not 6")
     require(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version") or "") is not None, "version is not semver")
     require("alternates" not in manifest_text, "the manifest names alternates")
     require("field_data_classifications" not in manifest_text, "the manifest names field_data_classifications")
-    require(manifest["dependencies"] == {"people": "^4.0.0"}, "dependencies are not people ^4.0.0")
+    require(manifest["dependencies"] == {"people": "^5.0.0"}, "dependencies are not people ^5.0.0")
     require(manifest["access"]["read"] == list(SCHEMAS), "access.read is not the seven social schemas")
     require(manifest["access"]["write"] == list(SCHEMAS), "access.write is not the seven social schemas")
     require(manifest["access"]["extensions"] == ["databases", "changes"],
@@ -826,8 +827,8 @@ def compile_sources():
         if kind == "hash":
             require(set(primary) == {"kind"}, f"{schema.get('name')} hash primary names a range")
         else:
-            require(set(primary) == {"kind", "range_type"} and primary.get("range_type") == "String",
-                    f"{schema.get('name')} hash_range primary needs range_type String")
+            require(set(primary) == {"kind", "range_type"} and primary.get("range_type") == "string",
+                    f"{schema.get('name')} hash_range primary needs range_type string")
     setup_text = (ROOT / "ios" / "LastSocial" / "last-social-v1.json").read_text(encoding="utf-8")
     require("alternates" not in setup_text and "field_data_classifications" not in setup_text,
             "the phone setup document names a removed schema field")
@@ -853,12 +854,12 @@ def compile_sources():
     require("pip install pillow" in (ROOT / "src" / "photos.py").read_text(encoding="utf-8"),
             "album create does not name its thumbnail dependency")
     client = (ROOT / "src" / "client.py").read_text(encoding="utf-8")
-    require("APP_API_VERSION = 5" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
-            "the generated client is not pinned to LastDB app API 5")
+    require("APP_API_VERSION = 6" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
+            "the generated client is not pinned to LastDB app API 6")
     require("lastdb_api 3.0.0" not in client, "the client still names lastdb_api 3.0.0")
     for old in ("/v1/version", "/v1/read", "/v1/write", "/v1/x/changes"):
         require(old not in client, f"the client still names {old}")
-    # The node key comes from GET /app/version. LastDB removes its contact
+    # The node key comes from GET /app/v6/version. LastDB removes its contact
     # command and the contact members of the database list reply.
     require("check_version()" in client
             and "'appVersion'" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),

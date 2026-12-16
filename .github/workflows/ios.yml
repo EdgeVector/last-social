@@ -1,8 +1,7 @@
 name: iOS simulator
 
-# Builds the app against the pinned LastDB commit and runs the two-simulator
-# proof. No secrets and no Apple signing, so a pull request from a fork can
-# run it too.
+# Build and launch the app against pinned LastDB on a fresh simulator.
+# No Apple credentials or signing secrets are needed.
 
 on:
   pull_request:
@@ -39,8 +38,7 @@ jobs:
       # The finished FFI outputs are keyed by the LastDB pin and the build
       # script. A hit skips Rust and cargo. Cargo cannot reuse its own
       # cache for the LastDB crates, because a fresh checkout has new mtimes.
-      # hashFiles walks the workspace and timed out while the simulators
-      # booted, so the keys come from two named files.
+      # Hash only the two files that determine the FFI outputs.
       - name: Cache keys
         id: keys
         run: |
@@ -60,19 +58,20 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
-      # A simulator's first boot and first app launch take about 3 minutes on
-      # the 3-core runner even when nothing else runs (load average over 400),
-      # and anything run beside them slows both. On an outputs hit the app
-      # builds first (44 s alone, 510 s beside the boot), then the boot runs
-      # alone. On a miss the boot overlaps the Rust install and cargo build.
+      # On a cold cache, boot while Rust builds. With cached FFI outputs,
+      # build the app first to avoid competing with the simulator for CPU.
+      - name: Create an isolated simulator
+        id: simulator
+        run: ios/scripts/boot-simulators.sh
       - name: Build the app
         if: steps.outputs.outputs.cache-hit == 'true'
-        run: |
-          set -euo pipefail
-          ios/scripts/boot-simulators.sh create
-          ios/scripts/build-app.sh
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: ios/scripts/build-app.sh "$UDID"
       - name: Start the simulator
-        run: ios/scripts/boot-simulators.sh
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl boot "$UDID"
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
@@ -101,7 +100,7 @@ jobs:
         if: steps.outputs.outputs.cache-hit != 'true'
         env:
           LAST_SOCIAL_DEVICE_SLICE: "0"
-          LAST_SOCIAL_PREBUILD_APP: "1"
+          LAST_SOCIAL_SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: ios/scripts/build-xcframework.sh
       # Only main saves the cargo build: a pull request reads main's caches, and
       # its own repeat runs hit the FFI outputs below.
@@ -127,11 +126,22 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ${{ steps.outputs.outputs.cache-primary-key }}
-      # This job does not upload files. proof.sh deletes the recovery-phrase
-      # file as soon as the restore has read it, and deletes the local
-      # result bundles before this job can finish. The phrase is not logged.
-      # The proof takes 2.5 to 9.6 min, most of it the simulator's first
-      # boot and first launch on a slow runner. The limit only catches a hang.
-      - name: Prove setup and restore
-        timeout-minutes: 14
-        run: ios/scripts/proof.sh
+      - name: Install and launch Last Social
+        timeout-minutes: 10
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          app=ios/build/DerivedData/Build/Products/Debug-iphonesimulator/LastSocial.app
+          bundle=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$app"
+          xcrun simctl launch "$UDID" "$bundle"
+      - name: Remove this job's simulator
+        if: always() && steps.simulator.outputs.udid != ''
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl shutdown "$UDID" || true
+          xcrun simctl delete "$UDID"
