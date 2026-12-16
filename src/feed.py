@@ -73,8 +73,10 @@ def rebuild_keys(client, database):
             raise AppError("LastDB returned a key page with no keys")
         found.extend(key_id(key) for key in keys)
         nxt = page.get("next_cursor")
-        if not nxt or nxt == cursor:
+        if not nxt:
             return found
+        if nxt == cursor:
+            raise AppError("LastDB repeated the post key cursor")
         cursor = nxt
     raise AppError("the post key pages did not end")
 
@@ -86,7 +88,7 @@ def read_posts(client, database, post_ids):
         reads = [{"database": database, "schema": POST, "kind": "key", "key": {"hash": post_id}} for post_id in batch]
         for post_id, result in zip(batch, client.read(reads)):
             if not isinstance(result, dict) or result.get("kind") != "records":
-                continue
+                raise AppError("LastDB could not read the complete post batch")
             records = result.get("records")
             if not isinstance(records, list) or not records:
                 continue

@@ -78,7 +78,8 @@ def read_range(client, database, schema, hash_key):
     found = []
     cursor = None
     for _ in range(20):
-        item = {"kind": "range", "database": database, "schema": schema, "range": {"hash": hash_key}, "limit": 1000}
+        item = {"kind": "range", "database": database, "schema": schema,
+                "range": {"kind": "all", "hash": hash_key}, "limit": 1000}
         if cursor:
             item["cursor"] = cursor
         result = read_result(client, item)
@@ -87,8 +88,10 @@ def read_range(client, database, schema, hash_key):
             raise AppError("LastDB returned a range with no records")
         found.extend(rows)
         nxt = result.get("next_cursor")
-        if not nxt or nxt == cursor:
+        if not nxt:
             return found
+        if nxt == cursor:
+            raise AppError("LastDB repeated the range cursor")
         cursor = nxt
     raise AppError("the range pages did not end")
 

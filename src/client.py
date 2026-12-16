@@ -65,7 +65,10 @@ class Client:
             raise AppError(f"LastDB app version check failed ({error})") from error
 
     def read(self, reads):
-        return self.call("read", {"reads": reads})["results"]
+        results = self.call("read", {"reads": reads})["results"]
+        if len(results) != len(reads):
+            raise AppError("LastDB returned an incomplete read batch")
+        return results
 
     def write(self, database, mutations):
         reply = self.call("write", {"database": database, "mutations": mutations})
