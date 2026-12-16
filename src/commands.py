@@ -17,14 +17,15 @@ def database_name(value):
 
 
 def check(client):
-    version = client.version()
-    extensions = version.get("extensions")
-    if not isinstance(extensions, list):
-        raise AppError("LastDB did not list its app extensions")
-    missing = [name for name in REQUIRED_EXTENSIONS if name not in extensions]
+    features = client.call("appFeatures")
+    operations = features.get("operations")
+    if not isinstance(operations, list):
+        raise AppError("LastDB did not list its app operations")
+    missing = [name for name in REQUIRED_EXTENSIONS if name not in operations]
     if missing:
-        raise AppError("this LastDB is missing the app extension " + ", ".join(missing))
-    return {"ready": True, "app": "last-social", "extensions": list(REQUIRED_EXTENSIONS)}
+        raise AppError("this LastDB is missing the app operation " + ", ".join(missing))
+    return {"ready": True, "app": "last-social", "operations": list(REQUIRED_EXTENSIONS),
+            "signer": client.node_public_key()}
 
 
 def dispatch(client, args):

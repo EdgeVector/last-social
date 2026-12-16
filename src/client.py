@@ -1,4 +1,4 @@
-"""Last Social's business adapter over the generated LastDB app API 5 client."""
+"""Last Social's business adapter over the generated LastDB app API 6 client."""
 
 from pathlib import Path
 import os
@@ -46,8 +46,11 @@ class Client:
         self.app_id = os.environ.get("LASTDB_APP") or "last-social"
         self.data = Path(os.environ["LASTDB_APP_DATA"]) if os.environ.get("LASTDB_APP_DATA") else None
         self._client = connect(socket_path=str(self.socket), app_id=self.app_id, timeout=30)
+        self._version = None
 
     def call(self, operation_id, request=None):
+        if self._version is None:
+            self.version()
         try:
             return self._client.call(operation_id, request)
         except ApiError as error:
@@ -58,17 +61,22 @@ class Client:
     def version(self):
         """Read the app version and require the client's exact API version."""
         try:
-            return self._client.check_version()
+            if self._version is None:
+                self._version = self._client.check_version()
+            return self._version
         except ApiError as error:
             raise LastDBError(error) from error
         except (ContractError, TransportError) as error:
             raise AppError(f"LastDB app version check failed ({error})") from error
 
     def read(self, reads):
-        return self.call("read", {"reads": reads})["results"]
+        results = self.call("read", {"reads": reads})["results"]
+        if len(results) != len(reads):
+            raise AppError("LastDB returned an incomplete read batch")
+        return results
 
-    def write(self, mutations):
-        reply = self.call("write", {"mutations": mutations})
+    def write(self, database, mutations):
+        reply = self.call("write", {"database": database, "mutations": mutations})
         if reply.get("status") != "applied":
             raise AppError("LastDB queued this write; Last Social requires an applied write")
         return reply["revisions"]
@@ -98,4 +106,4 @@ class Client:
         raise AppError(f"no database named {selector}")
 
     def node_public_key(self):
-        return self.version()["node_key"]
+        return self.version()["signer"]

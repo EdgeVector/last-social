@@ -19,7 +19,7 @@ people_abs="$(cd people-source && pwd)"
 printf 'PEOPLE_SOURCE=%s\n' "$people_abs" >>"${GITHUB_ENV:?}"
 export PEOPLE_SOURCE="$people_abs"
 
-# People 4.x App Registry extract is source-only. Do not pre-run
+# People 5.x App Registry extract is source-only. Do not pre-run
 # scripts/registry-prepare.sh here: --from-checkout hashes the tree first, and
 # People's install prepare creates dist/people. Pre-building that binary makes
 # prepare overwrite a tracked file ("installed tracked source changed").

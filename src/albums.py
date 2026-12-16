@@ -38,7 +38,7 @@ def node_key(client):
 
 def find_photo(client, database, photo_id):
     """The Photo already stored at this content hash, or None."""
-    result = read_result(client, {"database": database, "schema": PHOTO, "key": {"hash": photo_id}})
+    result = read_result(client, {"kind": "key", "database": database, "schema": PHOTO, "key": {"hash": photo_id}})
     rows = result.get("records")
     if not isinstance(rows, list):
         raise AppError("LastDB returned a read result with no records")
@@ -213,7 +213,7 @@ def thumbnail_fields(inline, photo_id, position):
     if not isinstance(inline, dict):
         raise AppError(f"photo {photo_id} has no thumbnail")
     data = inline.get("data")
-    digest = inline.get("sha256")
+    digest = inline.get("blob_id")
     size = inline.get("size")
     media = inline.get("media_type") or ""
     if not isinstance(data, str) or not isinstance(digest, str) or not isinstance(size, int):

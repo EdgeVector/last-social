@@ -1,10 +1,10 @@
 name: TestFlight
 
-# After the iOS simulator proof passes on a push to main, archive the app for
+# After the simulator build and launch pass on a push to main, archive the app for
 # a device, sign it with the Edge Vector Foundation team through an App Store
 # Connect API key, and upload it to TestFlight for internal testers.
 #
-# Homebrew stable LastDB must be compatible with lastdb-app.json (app API 5).
+# Homebrew stable LastDB must be compatible with lastdb-app.json (app API 6).
 # When stable is behind, this job reports waiting and skips the upload without
 # failing — nightly remains the merge gate via product-gates.
 #
@@ -45,7 +45,7 @@ jobs:
     # reaches this job, so a fork never sees the key.
     # The main-only condition is a release gate, not a test: this job signs and
     # uploads to TestFlight, so only main may release. A branch runs the iOS
-    # simulator proof in ios.yml.
+    # simulator build and launch in ios.yml.
     if: >- # app-ci-rules-ok: main-only release gate for the TestFlight upload, see the comment above
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -84,7 +84,7 @@ jobs:
       - name: Require Homebrew stable LastDB for TestFlight
         id: stable
         if: steps.key.outputs.ready == 'true'
-        uses: EdgeVector/.github/lastdb-node@d449647f04e8ff727484074a7ec23053bc2d6d7e
+        uses: EdgeVector/.github/lastdb-node@e3a73e828f3eeea79d84325e860e3db0327c3314
         with:
           channel: stable
           start: false
@@ -96,7 +96,7 @@ jobs:
           MESSAGE: ${{ steps.stable.outputs.waiting-message }}
         run: |
           set -euo pipefail
-          echo "${MESSAGE:-waiting for stable: LastDB Homebrew is behind this app's app_api_version}"
+          echo "${MESSAGE:-Homebrew stable LastDB is behind the app API version}"
           echo "::notice title=TestFlight waiting for stable::${MESSAGE:-Homebrew stable LastDB is behind lastdb-app.json}"
           echo "TestFlight upload skipped: waiting for Homebrew stable LastDB." >> "$GITHUB_STEP_SUMMARY"
           echo "ready=false" >> "$GITHUB_OUTPUT"

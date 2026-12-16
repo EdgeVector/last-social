@@ -22,7 +22,7 @@ struct RootView: View {
                     .disabled(busy || setup != nil || session != nil)
                     .accessibilityIdentifier("pair-button")
                 } footer: {
-                    Text("Run `lastdb pair qr` on your node and scan the code. This phone then uses your node's identity until the pairing ends.")
+                    Text("Run `lastdb pair qr` on your node and scan the code. This grants ongoing access to your node. Only pair a device you control.")
                 }
 
                 Section {
@@ -213,11 +213,9 @@ struct RootView: View {
         case "restore":
             return "This phone restored Family and Friends. The seed stayed in the core."
         case "paired":
-            let ends = report.pairingExpiresMs.map {
-                Date(timeIntervalSince1970: TimeInterval($0) / 1000)
-                    .formatted(date: .abbreviated, time: .shortened)
-            } ?? "a set time"
-            return "This phone is paired with your node until \(ends). It syncs through your cloud log and the relay."
+            let warning = report.pairingCleanupPending == true
+                ? " LastDB reported incomplete cleanup of the one-time pairing material." : ""
+            return "This phone stays paired with your node and syncs through the relay." + warning
         default:
             return "The node is in Application Support. The seed stays in the core."
         }
@@ -318,7 +316,7 @@ private struct PairView: View {
                         Text("This device has no camera. Paste the code text instead.")
                     }
                 } footer: {
-                    Text("On your node, run `lastdb pair qr`. The code works once, for 5 minutes. Treat it like your recovery phrase.")
+                    Text("On your node, run `lastdb pair qr`. The code works once. Pairing gives this phone ongoing access. Protect the code like your recovery phrase.")
                 }
                 Section("Or paste the code") {
                     SecureField("Pairing code", text: $pasted)

@@ -40,7 +40,7 @@ People installs these seven schemas in namespace `social`. The manifest lists th
 | `social/Member` | A member of the family database |
 
 `lastdb-app.json` requests read and write on those schemas, and the
-`databases` and `changes` extensions. It depends on People `^4.0.0`.
+`databases` and `changes` extensions. It depends on People `^5.0.0`.
 
 `album create` reads this node's public key from `GET /app/version` on the app
 socket (`node_key`) and stores that key as `added_by`. The node app requests
@@ -51,16 +51,14 @@ signed key card one person gives another, is made by People:
 
 ## Run it locally
 
-Use a LastDB that binds app API 5. Last Social uses a synchronous Python client generated from
+Use a LastDB that binds app API 6. Last Social uses a synchronous Python client generated from
 the LastDB app contract at the pinned source in `lastdb-python-sdk.json`. It does not download a
 client at runtime. Python 3.9 or later is required. Album thumbnails need
 [Pillow](https://pypi.org/project/Pillow/) (`pip install pillow`). The published
 LastDB binary is Apple silicon only
 ([lastdb #1985](https://github.com/EdgeVector/lastdb/issues/1985)). This repo's
-CI checks the sources on Ubuntu and runs the node proof on Ubuntu against the
-source commits named by the newest stable and nightly releases. The nightly
-proof is the app API 5 gate; the stable proof stays advisory until a stable LastDB
-with app API 5 ships.
+CI checks the sources and runs the app on the development release. The
+release lane needs a stable runtime with the matching app API.
 
 From this checkout:
 
@@ -76,7 +74,7 @@ lastdb dev exec owner -- lastdb --db family app run last-social \
   last-social feed --db family
 ```
 
-People 4.0.0 or a later 4.x release that still ships `last-social-v1` is the
+People 5.0.0 or a later 5.x release that still ships `last-social-v1` is the
 setup source. Creating the database runs on the owner socket, which is what
 `lastdb dev exec owner` provides. `--accept-install` is the owner's consent
 for that install, including read and write of the social schemas and the
@@ -185,49 +183,19 @@ device id, and the app marks `log-sync/device-id` excluded from backup. The
 seed stays in the core. Swift sets `LASTDB_SUPPRESS_RECOVERY_PHRASE` before
 open and does not read the identity file.
 
-"Restore on this phone" calls `restoreFromRecoveryPhrase`. The proof removes
-the app, resets the simulator Keychain, and installs the app again, so the
-restore starts with no app data. That install restores Family and Friends over
-a loopback relay. The feed matches, the original's SHA-256 equals the Photo
-key, and the restored device id is new. The phrase is passed between the
-installs in a file and is not printed. The proof uses one simulator because two
-booting at once stall the GitHub macOS runner.
+"Restore on this phone" calls `restoreFromRecoveryPhrase`.
+The simulator workflow builds the SwiftUI app with the LastDB revision
+in `ios/LASTDB_SHA`, signs it locally for the simulator, installs it and
+launches it. Verify setup, restore, sharing and pairing independently before
+distribution. Launch alone does not exercise those operations.
 
-The pinned LastDB commit is `ios/LASTDB_SHA`. `ios/scripts/build-xcframework.sh`
-builds `lastdb_ffi` with `--features embedded` for `aarch64-apple-ios-sim`, and
-for `aarch64-apple-ios` when that target links, then generates Swift bindings.
-The proof signs the app ad hoc (`CODE_SIGN_IDENTITY=-`), which the simulator Keychain needs; it uses no Apple team. `.github/workflows/ios.yml` runs on a push to `main` and
-on `workflow_dispatch`, and on pull requests to `main`. It caches the finished
-FFI outputs by the LastDB pin and the build script, and skips Rust and cargo
-on a hit. QR pairing is part B.
-
-**M2, part B. Pair the phone with your node.** On your node run:
-
-```sh
-lastdb pair qr            # the phone stays paired for 30 days
-lastdb pair qr --for 7d   # or choose up to 365d
-```
-
-In the app, tap "Pair with my node" and scan the code. The code is valid for
-5 minutes and works once. Treat it like your recovery phrase, and do not
-share or photograph it. The scan copies your node identity onto the phone, which
-is the one documented exception to "the seed stays on the node". The phone
-keeps the seed in the Keychain (this device only, never in a backup) and
-becomes a paired device of your node: it has its own device id and syncs
-Family and Friends through your cloud log and the relay. No central server
-holds your data.
-
-The pairing ends at the time the code set. After that LastDB on the phone
-refuses to open the paired home and deletes it, and the app deletes the
-Keychain seed. There is no revoke. To pair again, show a new code. The CLI
-waits until the phone takes the code, and deletes the code from the mailbox
-if it expires first.
-
-The proof: install 1 sets up a node and posts a photo. The host's `lastdb pair
-qr` shows a code for that node, using a loopback mailbox. A fresh install on the
-same simulator (app removed, Keychain reset) scans it and gets the same Family,
-Friends, and feed with a new device id. Opening it after its end time deletes
-the paired home and the seed. The pairing secret is never printed.
+**M2, part B. Pair the phone with your node.** Run `lastdb pair qr` on
+your node, then tap "Pair with my node" and scan the one-time code. Protect
+it like your recovery phrase. The code expires, but a successful pairing
+grants ongoing access. This phone stores the seed in its device-only
+Keychain and syncs Family and Friends with its own device ID. An existing
+temporary pairing cannot be converted into a permanent credential. Finish
+that pairing on its original release before switching.
 
 **Feed.** "Open Family and Friends" shows the posts of both databases with
 their comments and reactions (like, love, laugh). A comment is a
@@ -241,13 +209,8 @@ relay for the version of every database, the turn skips a database that did
 not change (for up to five minutes), and the feed reloads only the databases
 it names. A relay that does not serve `log.changed` syncs every database.
 
-The proof, on the paired install: the first turn reports Family changed, a
-later quiet turn skips every database, a comment and a reaction read back, the
-turn after the comment reports Family changed, and the owner's delete removes
-the comment.
-
 **TestFlight.** `.github/workflows/testflight.yml` runs after the iOS
-simulator proof passes on a push to `main`. It builds the release
+simulator launch succeeds on a push to `main`. It builds the release
 `aarch64-apple-ios` library (`LAST_SOCIAL_TARGET=device-release`), archives the
 app with automatic, cloud-managed signing for the Edge Vector Foundation team,
 and uploads it to TestFlight for internal testers (`ios/scripts/testflight.sh`).
@@ -284,14 +247,8 @@ comments and reactions are proposals that your node accepts with no prompt,
 and you can delete them. The node does the signing, sealing and addressing
 (`mailboxSeal`, `mailboxOpen`, `contactAddress`, `grant`, `shareLink`,
 `acceptLink`); the app keeps the slot counter, the cursor and the invites in
-one file. In this version invites travel through the relay's loopback mailbox
-(`/m/<address>`), which the simulator proof uses.
-
-The proof, on the paired install: this node invites a second node on the same
-simulator to Friends, re-posts on simulated day 2 and day 3, and the friend
-reads one invite and accepts it. The grant ends 7 days out, the friend joins
-with role `submit` and reads the post, its comment is a proposal that this
-node accepts, and the owner's delete reaches the friend.
+one file. Local development uses the loopback mailbox at `/m/<address>`.
+A joined database needs a version 2 share link.
 
 ## Contributing
 
