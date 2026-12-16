@@ -816,7 +816,7 @@ def compile_sources():
             "the phone setup document names a removed schema field")
     gates = (ROOT / ".github" / "workflows" / "product-gates.yml").read_text(encoding="utf-8")
     required = (ROOT / ".github" / "workflows" / "ci-required.yml").read_text(encoding="utf-8")
-    pin = "d449647f04e8ff727484074a7ec23053bc2d6d7e"
+    pin = "e3a73e828f3eeea79d84325e860e3db0327c3314"
     require(f"app-lastdb-gates.yml@{pin}" in gates,
             "product-gates must pin EdgeVector/.github app-lastdb-gates to the dual-gate squash")
     require("pull_request_target" not in gates and "pull_request_target" not in required,
@@ -841,7 +841,7 @@ def compile_sources():
     require("lastdb_api 3.0.0" not in client, "the client still names lastdb_api 3.0.0")
     for old in ("/v1/version", "/v1/read", "/v1/write", "/v1/x/changes"):
         require(old not in client, f"the client still names {old}")
-    # The node key comes from GET /app/v6/version. LastDB removes its contact
+    # The node key comes from GET /app/version. LastDB removes its contact
     # command and the contact members of the database list reply.
     require("check_version()" in client
             and "'appVersion'" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
