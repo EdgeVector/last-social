@@ -110,7 +110,7 @@ def read_record(client, database, schema, key, range_key):
             "name": inline.get("name"),
             "media_type": inline.get("media_type"),
             "size": inline.get("size"),
-            "sha256": inline.get("sha256"),
+            "sha256": inline.get("blob_id"),
         }
     return shown
 

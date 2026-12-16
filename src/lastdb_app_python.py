@@ -899,10 +899,36 @@ SCHEMAS = {'AllSchemas': {'enum': ['*'], 'type': 'string'},
                         'needs_upgrade'],
                'type': 'string',
                'x-lastdb-open': True},
- 'ErrorDetail': {'oneOf': [{'$ref': '#/components/schemas/CasConflictDetail'},
-                           {'$ref': '#/components/schemas/FieldValueTooLargeDetail'},
-                           {'$ref': '#/components/schemas/StorageFullDetail'},
-                           {'$ref': '#/components/schemas/UnknownFieldsDetail'}],
+ 'ErrorDetail': {'oneOf': [{'additionalProperties': True,
+                            'allOf': [{'$ref': '#/components/schemas/CasConflictDetail'}],
+                            'properties': {'kind': {'const': 'cas_conflict', 'type': 'string'}},
+                            'required': ['kind'],
+                            'type': 'object'},
+                           {'additionalProperties': True,
+                            'allOf': [{'$ref': '#/components/schemas/FieldValueTooLargeDetail'}],
+                            'properties': {'kind': {'const': 'field_value_too_large',
+                                                    'type': 'string'}},
+                            'required': ['kind'],
+                            'type': 'object'},
+                           {'additionalProperties': True,
+                            'allOf': [{'$ref': '#/components/schemas/StorageFullDetail'}],
+                            'properties': {'kind': {'const': 'storage_full', 'type': 'string'}},
+                            'required': ['kind'],
+                            'type': 'object'},
+                           {'additionalProperties': True,
+                            'allOf': [{'$ref': '#/components/schemas/UnknownFieldsDetail'}],
+                            'properties': {'kind': {'const': 'unknown_fields', 'type': 'string'}},
+                            'required': ['kind'],
+                            'type': 'object'},
+                           {'additionalProperties': True,
+                            'properties': {'kind': {'not': {'enum': ['cas_conflict',
+                                                                     'field_value_too_large',
+                                                                     'storage_full',
+                                                                     'unknown_fields']},
+                                                    'type': 'string'}},
+                            'required': ['kind'],
+                            'type': 'object'}],
+                 'type': 'object',
                  'x-lastdb-open': True},
  'ErrorEnvelope': {'additionalProperties': True,
                    'properties': {'error': {'$ref': '#/components/schemas/Error'},
@@ -2337,6 +2363,21 @@ class WriteResult(TypedDict):
     status: Literal['applied']
     written: int
 
+class _ErrorDetail_CasConflictDetail(CasConflictDetail):
+    kind: Literal['cas_conflict']
+
+class _ErrorDetail_FieldValueTooLargeDetail(FieldValueTooLargeDetail):
+    kind: Literal['field_value_too_large']
+
+class _ErrorDetail_StorageFullDetail(StorageFullDetail):
+    kind: Literal['storage_full']
+
+class _ErrorDetail_UnknownFieldsDetail(UnknownFieldsDetail):
+    kind: Literal['unknown_fields']
+
+class _UnknownErrorDetail(TypedDict):
+    kind: str
+
 AllSchemas = Literal['*']
 AlternateKeyFill = Union[Literal['ready', 'filling']]
 AppAudience = Literal['public', 'private']
@@ -2349,7 +2390,6 @@ DatabasesRequest = Union[DatabasesListRequest, DatabasesCreateRequest, Databases
 DbRetentionSource = Union[Literal['operator', 'manifest']]
 DefinitionMap = dict[str, Any]
 ErrorCode = Literal['invalid_request', 'permission_denied', 'not_found', 'conflict', 'no_cloud_account', 'too_large', 'busy', 'upgrading', 'creation_pending', 'key_filling', 'schema_absent', 'not_record_creator', 'expected_state_mismatch', 'internal', 'version_mismatch', 'share_configuration_unconfirmed', 'payment_required', 'invalid_share_configuration', 'schema_blocked', 'read_resource_limit', 'write_resource_limit', 'compaction_behind', 'storage_full', 'cas_conflict', 'field_value_too_large', 'unknown_fields', 'needs_upgrade']
-ErrorDetail = Union[CasConflictDetail, FieldValueTooLargeDetail, StorageFullDetail, UnknownFieldsDetail]
 ErrorReason = Literal['exists', 'absent', 'revision']
 Extension = Union[Literal['app_bind', 'changes', 'databases', 'mailbox']]
 FieldValues = dict[str, Any]
@@ -2376,6 +2416,7 @@ SchemaRecordKeyKind = Union[Literal['hash', 'hash_range']]
 SchemaState = Union[Literal['available', 'blocked']]
 WriteItem = Union[WriteCreate, WriteReplace, WriteDelete]
 WriteReply = Union[WriteResult, WritePending]
+ErrorDetail = Union[_ErrorDetail_CasConflictDetail, _ErrorDetail_FieldValueTooLargeDetail, _ErrorDetail_StorageFullDetail, _ErrorDetail_UnknownFieldsDetail, _UnknownErrorDetail]
 ListingSchemaSide = Union[AllSchemas, DefinitionMap]
 MailboxReply = Union[MailboxIdentityReply, MailboxSignReply, MailboxVerifyReply, MailboxSealReply, MailboxOpenReply, MailboxRegisterVoucherReply, MailboxUploadReply, MailboxFetchReply]
 ManifestSchemaSide = Union[AllSchemas, ManifestNameList]
@@ -2422,11 +2463,10 @@ class ApiError(RuntimeError):
 
 
 def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
-    """The first mismatch, or None. An object takes members its schema does not name unless the
-    schema closes it (every request type). An open enum (`x-lastdb-open`) also takes a value a
-    newer node may send: any string, or an object with one member."""
+    """Tagged objects include their fallback branch in the schema. Only other
+    open enums accept unfamiliar strings or externally tagged objects here."""
     problem = _shape_mismatch(schema, value, where)
-    if problem and isinstance(schema, dict) and schema.get("x-lastdb-open") is True:
+    if problem and isinstance(schema, dict) and schema.get("x-lastdb-open") is True and schema.get("type") != "object":
         if isinstance(value, str) or (isinstance(value, dict) and len(value) == 1):
             return None
     return problem
@@ -2443,6 +2483,12 @@ def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
         return _mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, where)
     if value is None and schema.get("nullable"):
         return None
+    if "not" in schema and _mismatch(schema["not"], value, where) is None:
+        return f"{where}: matches an excluded schema"
+    for branch in schema.get("allOf", []):
+        problem = _mismatch(branch, value, where)
+        if problem:
+            return problem
     branches = schema.get("oneOf") or schema.get("anyOf")
     if branches:
         problems = [_mismatch(branch, value, where) for branch in branches]

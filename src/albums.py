@@ -213,7 +213,7 @@ def thumbnail_fields(inline, photo_id, position):
     if not isinstance(inline, dict):
         raise AppError(f"photo {photo_id} has no thumbnail")
     data = inline.get("data")
-    digest = inline.get("sha256")
+    digest = inline.get("blob_id")
     size = inline.get("size")
     media = inline.get("media_type") or ""
     if not isinstance(data, str) or not isinstance(digest, str) or not isinstance(size, int):

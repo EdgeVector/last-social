@@ -46,8 +46,11 @@ class Client:
         self.app_id = os.environ.get("LASTDB_APP") or "last-social"
         self.data = Path(os.environ["LASTDB_APP_DATA"]) if os.environ.get("LASTDB_APP_DATA") else None
         self._client = connect(socket_path=str(self.socket), app_id=self.app_id, timeout=30)
+        self._version = None
 
     def call(self, operation_id, request=None):
+        if self._version is None:
+            self.version()
         try:
             return self._client.call(operation_id, request)
         except ApiError as error:
@@ -58,7 +61,9 @@ class Client:
     def version(self):
         """Read the app version and require the client's exact API version."""
         try:
-            return self._client.check_version()
+            if self._version is None:
+                self._version = self._client.check_version()
+            return self._version
         except ApiError as error:
             raise LastDBError(error) from error
         except (ContractError, TransportError) as error:
