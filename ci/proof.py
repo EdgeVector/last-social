@@ -152,6 +152,8 @@ def public_json(value):
 
 def people_release():
     """The People release the workflow fetched from the App Registry (app-dependency)."""
+    channel = {"stable": "stable", "nightly": "next"}[os.environ["LASTDB_CHANNEL"]]
+    require(os.environ["PEOPLE_CHANNEL"] == channel, "People came from the wrong Registry channel")
     value = os.environ.get("PEOPLE_SOURCE")
     require(bool(value), "PEOPLE_SOURCE is not set; fetch People with the app-dependency action")
     source = Path(value).resolve()
@@ -159,8 +161,9 @@ def people_release():
     require(manifest.is_file(), "the People release has no manifest")
     body = json.loads(manifest.read_text(encoding="utf-8"))
     require(body.get("app_id") == "people", "the People release is a different app")
+    require(body["version"] == os.environ["PEOPLE_VERSION"], "People differs from the signed listing")
     require((source / "src" / "people").is_file(), "the People release has no src/people")
-    print(f"People release: {body.get('version')} {os.environ.get('PEOPLE_SHA', '')}".rstrip(), flush=True)
+    print(f"People release on {channel}: {body.get('version')} {os.environ.get('PEOPLE_SHA', '')}".rstrip(), flush=True)
     return source
 
 
