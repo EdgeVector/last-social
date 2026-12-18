@@ -23,10 +23,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: App CI rules (warnings until the findings are fixed)
-        uses: EdgeVector/.github/app-ci-rules@d449647f04e8ff727484074a7ec23053bc2d6d7e
+      - name: App CI rules
+        uses: EdgeVector/.github/app-ci-rules@9ce7c63058dc43d88a1a288edbc3bde3ffa5c943
+        with:
+          fail-on-findings: "true"
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@7931bf1147508a060a9b1678fb78d5f87ced7641
+        uses: EdgeVector/.github/repo-layer-check@9ce7c63058dc43d88a1a288edbc3bde3ffa5c943
         with:
           fail-on-findings: "true"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
