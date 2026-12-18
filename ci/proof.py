@@ -842,6 +842,7 @@ def compile_sources():
     require("APP_API_VERSION = 6" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
             "the generated client is not pinned to LastDB app API 6")
     require("lastdb_api 3.0.0" not in client, "the client still names lastdb_api 3.0.0")
+    # app-ci-rules-ok: Reject obsolete routes in client source. This loop sends no requests.
     for old in ("/v1/version", "/v1/read", "/v1/write", "/v1/x/changes"):
         require(old not in client, f"the client still names {old}")
     # The node key comes from GET /app/version. LastDB removes its contact
