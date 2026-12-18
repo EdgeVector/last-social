@@ -10,9 +10,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-required-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ci-required:
-    name: ci-required
+  check:
+    name: Static checks
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -20,14 +24,16 @@ jobs:
         with:
           persist-credentials: false
       - name: App CI rules (warnings until the findings are fixed)
-        uses: EdgeVector/.github/app-ci-rules@734e980c9c181345aa63fcbdaa8239e70136d1a3
+        uses: EdgeVector/.github/app-ci-rules@d449647f04e8ff727484074a7ec23053bc2d6d7e
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a
+        uses: EdgeVector/.github/repo-layer-check@f4a6ca9672e78e6179f741f2f20eb34a37568683
         with:
           fail-on-findings: "true"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.9"
+      - name: Verify release version sources
+        run: python3 scripts/check-app-versioning.py
       - name: Check the pinned generated LastDB client
         env:
           PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
@@ -48,3 +54,26 @@ jobs:
           python3 "$checkout/$generator" --check --output "$output"
       - name: Check manifest and Python sources
         run: python3 -B ci/proof.py --static
+
+  product-gates:
+    name: LastDB product gates
+    permissions:
+      contents: read
+    uses: ./.github/workflows/product-gates.yml
+
+  ci-required:
+    name: ci-required
+    if: always()
+    needs: [check, product-gates]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          for r in $RESULTS; do
+            test "$r" = success || { echo "needed job result: $r" >&2; exit 1; }
+          done
+          echo "all needed jobs succeeded"

@@ -10,10 +10,10 @@ carry this proof yet: a session node cannot start from a home made by
 to a file), and a session cannot add a home restored with `lastdb backup
 restore` on its relay. So this proof starts lastdbd itself, and both homes
 share one relay. `lastdb status --json` names each home's socket and says when
-the node runs. People is the App Registry release the workflow fetched with
-the app-dependency action. Nothing in this file sleeps. A command runs once.
+the node runs. People is the App Registry release gates_prepare fetched for
+app-lastdb-gates. Nothing in this file sleeps. A command runs once.
 
-On `--static` the file checks the manifest and the workflow.
+On `--static` the file checks the manifest and the dual-gate workflows.
 """
 
 from __future__ import annotations
@@ -152,6 +152,8 @@ def public_json(value):
 
 def people_release():
     """The People release the workflow fetched from the App Registry (app-dependency)."""
+    channel = {"stable": "stable", "nightly": "next"}[os.environ["LASTDB_CHANNEL"]]
+    require(os.environ["PEOPLE_CHANNEL"] == channel, "People came from the wrong Registry channel")
     value = os.environ.get("PEOPLE_SOURCE")
     require(bool(value), "PEOPLE_SOURCE is not set; fetch People with the app-dependency action")
     source = Path(value).resolve()
@@ -159,8 +161,9 @@ def people_release():
     require(manifest.is_file(), "the People release has no manifest")
     body = json.loads(manifest.read_text(encoding="utf-8"))
     require(body.get("app_id") == "people", "the People release is a different app")
+    require(body["version"] == os.environ["PEOPLE_VERSION"], "People differs from the signed listing")
     require((source / "src" / "people").is_file(), "the People release has no src/people")
-    print(f"People release: {body.get('version')} {os.environ.get('PEOPLE_SHA', '')}".rstrip(), flush=True)
+    print(f"People release on {channel}: {body.get('version')} {os.environ.get('PEOPLE_SHA', '')}".rstrip(), flush=True)
     return source
 
 
@@ -196,30 +199,11 @@ def app_json(home, *args, secret="", timeout=90, quiet=False, selector="family")
 
 
 def node_key(home):
-    """This node's key, from the contact People makes for it.
-
-    `people contact` runs as the installed People app through the launcher. On
-    the owner socket People refuses to make a contact.
-    """
-    directory = Path(tempfile.mkdtemp(prefix="last-social-contact-", dir="/tmp"))
-    path = directory / "contact"
-    try:
-        result = run(
-            ["lastdb", "--data-dir", str(home), "app", "run", "people",
-             "people", "--json", "contact", "--out", str(path)],
-            timeout=90, env=node_env(home), echo=False)
-        try:
-            body = json.loads(result.stdout)
-        except ValueError as error:
-            raise ProofError("people contact did not print JSON") from error
-        key = body.get("nodeKey") if isinstance(body, dict) else None
-        require(isinstance(key, str) and HEX64.fullmatch(key), "the node key is not 64 hex characters")
-        require(body.get("out") == str(path), "people contact did not name the contact file")
-        require(path.read_text(encoding="ascii").startswith("people-contact-v1."),
-                "people contact did not write a People contact")
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
-    print("node key: 64 hex public key, from people contact", flush=True)
+    """Read the public signer from the app API version reply."""
+    body = app_json(home, "check", quiet=True)
+    key = body.get("signer")
+    require(isinstance(key, str) and HEX64.fullmatch(key), "the node signer is not 64 hex characters")
+    print("node key: 64 hex public key, from LastDB", flush=True)
     return key
 
 
@@ -449,7 +433,8 @@ def init_home(home, phrase_file):
          "--recovery-phrase-out", str(phrase_file), "--env", "dev", "--json"],
         timeout=60, echo=False)
     body = json.loads(result.stdout)
-    require(body.get("ok") is True and body.get("environment") == "dev", "the home is not a fresh DEV node")
+    require(body.get("schema") == "lastdb.native-backup-init.v1" and body.get("environment") == "dev",
+            "the home is not a fresh DEV node")
     require(body.get("recovery_phrase_output") is False, "init printed a recovery phrase")
     mode = phrase_file.stat().st_mode & 0o777
     if mode != 0o600:
@@ -480,14 +465,15 @@ def restore_home(destination, relay, database, phrase_file):
         phrase = ""
     body = json.loads(result.stdout)
     found = body.get("databases") if isinstance(body, dict) else None
-    require(body.get("ok") is True and isinstance(found, list), "restore did not report databases")
-    ids = [row.get("database_id") for row in found if isinstance(row, dict)]
+    require(isinstance(found, list) and body.get("destination") == str(destination),
+            "restore did not report databases at the requested destination")
+    ids = [row.get("database") for row in found if isinstance(row, dict)]
     require(database in ids, "restore did not include the family database")
     print(f"restore: family database present among {len(ids)} database(s)", flush=True)
     for row in found:
-        if isinstance(row, dict) and row.get("database_id") == database:
+        if isinstance(row, dict) and row.get("database") == database:
             snap = row.get("snapshot") if isinstance(row.get("snapshot"), dict) else None
-            seq = snap.get("snapshot_seq") if snap else None
+            seq = snap.get("seq") if snap else None
             print(
                 f"restore family replayed={row.get('replayed')} through={row.get('through')} "
                 f"snapshot_seq={seq}",
@@ -592,6 +578,7 @@ def owner_files(home, database, photo_ids, directory):
     """Fetch the missing originals in one owner read and verify every file."""
     client = LastDbClient(socket_path=str(owner_socket(home)), app_id="", timeout=10)
     reads = [{
+        "kind": "key",
         "database": database,
         "schema": "social/Photo",
         "key": {"hash": photo_id},
@@ -605,14 +592,14 @@ def owner_files(home, database, photo_ids, directory):
     results = body["results"]
     require(len(results) == len(reads), "the owner socket returned an incomplete photo batch")
     for photo_id, result in zip(photo_ids, results):
-        require("error" not in result, "the owner socket refused the photo")
+        require(result.get("kind") == "records", "the owner socket refused the photo")
         placed = directory / photo_id
         require(placed.is_file(), "the owner socket did not write the original")
         require(hashlib.sha256(placed.read_bytes()).hexdigest() == photo_id, "the owner file differs from the photo key")
 
 
 def prove_originals(home, database, photo_ids, secret, selector="family"):
-    directory = Path(tempfile.mkdtemp(prefix="last-social-open-", dir="/tmp"))
+    directory = Path(tempfile.mkdtemp(prefix="last-social-open-", dir="/tmp")).resolve()
     os.chmod(directory, 0o700)
     how = []
     missing = []
@@ -645,7 +632,7 @@ def prove_node():
     if release and channel and source:
         print(f"released {channel} LastDB {release} source {source}", flush=True)
     link_launcher()
-    root = Path(tempfile.mkdtemp(prefix="ls-m1-", dir="/tmp"))
+    root = Path(tempfile.mkdtemp(prefix="ls-m1-", dir="/tmp")).resolve()
     os.chmod(root, 0o700)
     home_a = root / "A"
     phrase_file = home_a / "recovery-phrase.txt"
@@ -805,11 +792,11 @@ def compile_sources():
     manifest_text = (ROOT / "lastdb-app.json").read_text(encoding="utf-8")
     manifest = json.loads(manifest_text)
     require(manifest["app_id"] == "last-social", "app_id is not last-social")
-    require(manifest.get("app_api_version") == 5, "app_api_version is not 5")
+    require(manifest.get("app_api_version") == 6, "app_api_version is not 6")
     require(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version") or "") is not None, "version is not semver")
     require("alternates" not in manifest_text, "the manifest names alternates")
     require("field_data_classifications" not in manifest_text, "the manifest names field_data_classifications")
-    require(manifest["dependencies"] == {"people": "^4.0.0"}, "dependencies are not people ^4.0.0")
+    require(manifest["dependencies"] == {"people": "^5.0.0"}, "dependencies are not people ^5.0.0")
     require(manifest["access"]["read"] == list(SCHEMAS), "access.read is not the seven social schemas")
     require(manifest["access"]["write"] == list(SCHEMAS), "access.write is not the seven social schemas")
     require(manifest["access"]["extensions"] == ["databases", "changes"],
@@ -825,27 +812,25 @@ def compile_sources():
         if kind == "hash":
             require(set(primary) == {"kind"}, f"{schema.get('name')} hash primary names a range")
         else:
-            require(set(primary) == {"kind", "range_type"} and primary.get("range_type") == "String",
-                    f"{schema.get('name')} hash_range primary needs range_type String")
+            require(set(primary) == {"kind", "range_type"} and primary.get("range_type") == "string",
+                    f"{schema.get('name')} hash_range primary needs range_type string")
     setup_text = (ROOT / "ios" / "LastSocial" / "last-social-v1.json").read_text(encoding="utf-8")
     require("alternates" not in setup_text and "field_data_classifications" not in setup_text,
             "the phone setup document names a removed schema field")
-    workflow = (ROOT / ".github" / "workflows" / "proof.yml").read_text(encoding="utf-8")
-    require(re.search(r"(?m)^  pull_request:\s*$", workflow) is not None, "the workflow must run on pull_request")
-    require("pull_request_target" not in workflow, "the workflow must not use pull_request_target")
-    require("secrets." not in workflow, "the workflow must not read repository secrets")
-    require("ubuntu-latest" in workflow, "the workflow must run on Ubuntu")
-    require("macos-latest" not in workflow and "macos-15" not in workflow and "macos-14" not in workflow,
-            "the workflow must not use a macOS runner")
-    require(re.search(r"(?m)^\s*(sleep|wait)\b", workflow) is None, "the workflow waits")
-    require(workflow.count("continue-on-error:") == 1, "only the stable LastDB lane is advisory")
-    require("continue-on-error: ${{ matrix.lastdb == 'stable' }}" in workflow,
-            "the stable LastDB lane must stay advisory and the nightly lane must gate")
-    require("lastdb: [stable, nightly]" in workflow, "the proof must run on LastDB stable and nightly")
-    require(
-        "Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
-        in workflow,
-        "the stable lane note is missing")
+    gates = (ROOT / ".github" / "workflows" / "product-gates.yml").read_text(encoding="utf-8")
+    required = (ROOT / ".github" / "workflows" / "ci-required.yml").read_text(encoding="utf-8")
+    pin = "fc6a0f1858d73d9c90bfb2f38333714629510855"
+    require(f"app-lastdb-gates.yml@{pin}" in gates,
+            "product-gates must pin EdgeVector/.github app-lastdb-gates to the reviewed stable refresh revision")
+    require("pull_request_target" not in gates and "pull_request_target" not in required,
+            "CI must not use pull_request_target")
+    require("secrets." not in gates, "product-gates must not read repository secrets")
+    require(re.search(r"(?m)^\s*(sleep|wait)\b", gates) is None, "product-gates waits")
+    require("last-social-lastdb-gates-required" in gates, "the aggregate required job name is missing")
+    require("product-gates.yml" in required and "product-gates:" in required,
+            "ci-required must call product-gates")
+    require(re.search(r"(?m)^  pull_request:\s*$", required) is not None,
+            "ci-required must run on pull_request")
     proof = Path(__file__).read_text(encoding="utf-8")
     require(("time" + ".sleep") not in proof and ("asyncio" + ".sleep") not in proof, "the proof waits")
     require(not (ROOT / "tests").exists(), "this milestone has no unit tests")
@@ -854,8 +839,8 @@ def compile_sources():
     require("pip install pillow" in (ROOT / "src" / "photos.py").read_text(encoding="utf-8"),
             "album create does not name its thumbnail dependency")
     client = (ROOT / "src" / "client.py").read_text(encoding="utf-8")
-    require("APP_API_VERSION = 5" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
-            "the generated client is not pinned to LastDB app API 5")
+    require("APP_API_VERSION = 6" in (ROOT / "src" / "lastdb_app_python.py").read_text(encoding="utf-8"),
+            "the generated client is not pinned to LastDB app API 6")
     require("lastdb_api 3.0.0" not in client, "the client still names lastdb_api 3.0.0")
     for old in ("/v1/version", "/v1/read", "/v1/write", "/v1/x/changes"):
         require(old not in client, f"the client still names {old}")
@@ -867,7 +852,7 @@ def compile_sources():
     for name, text in (("the client", client), ("the proof", proof)):
         for gone in ("recipient_" + "public_key", '"share", ' + '"contact"', "verify-" + "contact"):
             require(gone not in text, f"{name} still uses the LastDB contact ({gone})")
-    allowed = {".py", ".json", ".yml", ".yaml", ".md", ".gitignore"}
+    allowed = {".py", ".json", ".yml", ".yaml", ".md", ".gitignore", ".sh", ".toml"}
     for path in ROOT.rglob("*"):
         if not path.is_file() or ".git" in path.parts or "__pycache__" in path.parts:
             continue

@@ -1,0 +1,42 @@
+name: Publish app
+
+on:
+  workflow_run:
+    workflows: [CI required]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_if_unchanged:
+        description: "Skip when this version is already on next"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+
+concurrency:
+  group: publish-app-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to next
+    # app-ci-rules-ok: registry publish runs only from protected main after compatibility CI passes
+    if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    uses: EdgeVector/.github/.github/workflows/app-publish.yml@e3a73e828f3eeea79d84325e860e3db0327c3314
+    with:
+      checkout-ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      skip-if-unchanged: ${{ github.event_name != 'workflow_dispatch' || inputs.skip_if_unchanged }}
+      require-main-tip: ${{ github.event_name == 'workflow_run' }}
+      require-check-name: ci-required
+      publish-next: true
+      promote-stable: false
+    secrets:
+      publish-key: ${{ secrets.LASTDB_PUBLISH_KEY }}
+      source-app-id: ${{ secrets.EDGEVECTOR_APP_ID }}
+      source-app-private-key: ${{ secrets.EDGEVECTOR_APP_PRIVATE_KEY }}
+      source-token: ${{ secrets.APP_SOURCE_TOKEN || secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}

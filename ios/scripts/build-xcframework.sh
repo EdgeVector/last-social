@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 PIN=$(tr -d '[:space:]' < "$ROOT/ios/LASTDB_SHA")
 if [[ ! "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
   echo "LASTDB_SHA is not 40 hex characters"
@@ -54,7 +54,7 @@ TARGET_MODE="${LAST_SOCIAL_TARGET:-simulator}"
 # Host work runs beside the iOS build, in its own target directory, so the two
 # do not wait on one cargo lock: a standalone UniFFI CLI (it reads the library's
 # metadata, so it needs no host build of LastDB), then the loopback relay and the
-# node CLI that the simulator proof uses. The device-release build needs only
+# node CLI. The device-release build needs only
 # the UniFFI CLI.
 UNIFFI=$(awk '/^name = "uniffi"$/ { getline; gsub(/version = |"/, ""); print; exit }' "$SRC/Cargo.lock")
 if [[ -z "$UNIFFI" ]]; then
@@ -138,7 +138,7 @@ else
 fi
 
 DEVICE_LIB=""
-# LAST_SOCIAL_DEVICE_SLICE=0 skips the device slice. The simulator proof does not link it.
+# LAST_SOCIAL_DEVICE_SLICE=0 skips the device slice. The simulator app does not link it.
 if [[ "$TARGET_MODE" == "device-release" ]]; then
   echo "device-release: the simulator XCFramework is not built"
 elif [[ "${LAST_SOCIAL_DEVICE_SLICE:-1}" == "0" ]]; then
@@ -149,7 +149,7 @@ elif SDKROOT="$IOS_SDK" cargo build -p lastdb_ffi --features embedded --locked -
     DEVICE_LIB=""
   fi
 else
-  echo "aarch64-apple-ios static library was not built; the proof uses the simulator slice"
+  echo "aarch64-apple-ios static library was not built; the app uses the simulator slice"
 fi
 
 wait_host
@@ -183,8 +183,8 @@ for symbol in \
   pairingPoll \
   pairingCommit \
   pairingCancel \
-  openPaired \
-  expiresMs \
+  openWithSeed \
+  mailboxCleanup \
   deviceId \
   recordJson \
   inlineFile \
@@ -261,22 +261,9 @@ if [[ ! -s "$SLICE" ]]; then
 fi
 ln -sfn "$SLICE" "$BUILD/liblastdb_ffi-sim.a"
 echo "XCFramework $XC"
-# LAST_SOCIAL_PREBUILD_APP=1 builds the app and its proof bundle for the simulator
-# while the host tools finish, with the derived data path and settings proof.sh uses,
-# so the proof's first `xcodebuild test` finds them built.
-if [[ "${LAST_SOCIAL_PREBUILD_APP:-0}" == "1" && -s "$BUILD/simulators" ]]; then
-  xcodebuild build-for-testing \
-    -project "$ROOT/ios/LastSocial.xcodeproj" \
-    -scheme LastSocial \
-    -destination "platform=iOS Simulator,id=$(head -n 1 "$BUILD/simulators")" \
-    -destination-timeout 180 \
-    -derivedDataPath "$BUILD/DerivedData" \
-    CODE_SIGN_STYLE=Manual \
-    CODE_SIGN_IDENTITY=- \
-    CODE_SIGNING_ALLOWED=YES \
-    CODE_SIGNING_REQUIRED=NO \
-    -quiet
-  echo "app built for testing"
+# Build the app while the host tools finish on a cold cache.
+if [[ -n "${LAST_SOCIAL_SIMULATOR_UDID:-}" ]]; then
+  "$ROOT/ios/scripts/build-app.sh" "$LAST_SOCIAL_SIMULATOR_UDID"
 fi
 if [[ -n "$TOOLS_PID" ]]; then
   wait_for "$TOOLS_PID" "$TOOLS_LOG"

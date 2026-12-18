@@ -1,8 +1,12 @@
 name: TestFlight
 
-# After the iOS simulator proof passes on a push to main, archive the app for
+# After the simulator build and launch pass on a push to main, archive the app for
 # a device, sign it with the Edge Vector Foundation team through an App Store
 # Connect API key, and upload it to TestFlight for internal testers.
+#
+# Homebrew stable LastDB must be compatible with lastdb-app.json (app API 6).
+# When stable is behind, this job reports waiting and skips the upload without
+# failing — nightly remains the merge gate via product-gates.
 #
 # Secrets: ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (the .p8 text). When any
 # is missing the job writes a notice and ends with success, so CI stays green.
@@ -41,7 +45,7 @@ jobs:
     # reaches this job, so a fork never sees the key.
     # The main-only condition is a release gate, not a test: this job signs and
     # uploads to TestFlight, so only main may release. A branch runs the iOS
-    # simulator proof in ios.yml.
+    # simulator build and launch in ios.yml.
     if: >- # app-ci-rules-ok: main-only release gate for the TestFlight upload, see the comment above
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -77,19 +81,38 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - name: Install Rust
+      - name: Require Homebrew stable LastDB for TestFlight
+        id: stable
         if: steps.key.outputs.ready == 'true'
+        uses: EdgeVector/.github/lastdb-node@e3a73e828f3eeea79d84325e860e3db0327c3314
+        with:
+          channel: stable
+          start: false
+          manifest: lastdb-app.json
+      - name: Waiting for Homebrew stable
+        id: wait
+        if: steps.key.outputs.ready == 'true' && steps.stable.outputs.compatible != 'true'
+        env:
+          MESSAGE: ${{ steps.stable.outputs.waiting-message }}
+        run: |
+          set -euo pipefail
+          echo "${MESSAGE:-Homebrew stable LastDB is behind the app API version}"
+          echo "::notice title=TestFlight waiting for stable::${MESSAGE:-Homebrew stable LastDB is behind lastdb-app.json}"
+          echo "TestFlight upload skipped: waiting for Homebrew stable LastDB." >> "$GITHUB_STEP_SUMMARY"
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+      - name: Install Rust
+        if: steps.key.outputs.ready == 'true' && steps.stable.outputs.compatible == 'true'
         run: |
           set -euo pipefail
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios
           rustup default "$RUST_TOOLCHAIN"
       - name: Build the device library
-        if: steps.key.outputs.ready == 'true'
+        if: steps.key.outputs.ready == 'true' && steps.stable.outputs.compatible == 'true'
         env:
           LAST_SOCIAL_TARGET: device-release
         run: ios/scripts/build-xcframework.sh
       - name: Archive, sign, and upload
-        if: steps.key.outputs.ready == 'true'
+        if: steps.key.outputs.ready == 'true' && steps.stable.outputs.compatible == 'true'
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

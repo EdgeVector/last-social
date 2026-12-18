@@ -40,11 +40,13 @@ def read_result(client, item):
     result = client.read([item])[0]
     if not isinstance(result, dict):
         raise AppError("LastDB returned an invalid read result")
-    if set(result) == {"error"}:
+    if result.get("kind") == "error":
         error = result["error"]
         message = error.get("message") if isinstance(error, dict) else None
         code = error.get("code") if isinstance(error, dict) else None
         raise AppError(message or code or "read failed")
+    if result.get("kind") != "records":
+        raise AppError("LastDB returned an unexpected read result")
     return result
 
 
@@ -65,7 +67,7 @@ def one_row(schema, result):
 
 
 def read_point(client, database, schema, point_key, *, file=False):
-    item = {"database": database, "schema": schema, "key": point_key}
+    item = {"kind": "key", "database": database, "schema": schema, "key": point_key}
     if file:
         item["file"] = True
     return one_row(schema, read_result(client, item))
@@ -76,7 +78,8 @@ def read_range(client, database, schema, hash_key):
     found = []
     cursor = None
     for _ in range(20):
-        item = {"database": database, "schema": schema, "range": {"hash": hash_key}, "limit": 1000}
+        item = {"kind": "range", "database": database, "schema": schema,
+                "range": {"kind": "all", "hash": hash_key}, "limit": 1000}
         if cursor:
             item["cursor"] = cursor
         result = read_result(client, item)
@@ -85,8 +88,10 @@ def read_range(client, database, schema, hash_key):
             raise AppError("LastDB returned a range with no records")
         found.extend(rows)
         nxt = result.get("next_cursor")
-        if not nxt or nxt == cursor:
+        if not nxt:
             return found
+        if nxt == cursor:
+            raise AppError("LastDB repeated the range cursor")
         cursor = nxt
     raise AppError("the range pages did not end")
 
@@ -105,7 +110,7 @@ def read_record(client, database, schema, key, range_key):
             "name": inline.get("name"),
             "media_type": inline.get("media_type"),
             "size": inline.get("size"),
-            "sha256": inline.get("sha256"),
+            "sha256": inline.get("blob_id"),
         }
     return shown
 
@@ -145,7 +150,6 @@ def create_record(client, database, schema, key, range_key, record, *, file=None
     schema = canonical_schema(schema)
     point_key = point(schema, key, range_key)
     mutation = {
-        "database": database,
         "schema": schema,
         "op": "create",
         "key": point_key,
@@ -159,7 +163,7 @@ def create_record(client, database, schema, key, range_key, record, *, file=None
     inline = attachment(inline_file, "inline file")
     if inline is not None:
         mutation["inline_file"] = inline
-    revision = client.write([mutation])[0]
+    revision = client.write(database, [mutation])[0]
     created = {"schema": schema, "key": point_key["hash"], "revision": revision}
     if "range" in point_key:
         created["range"] = point_key["range"]

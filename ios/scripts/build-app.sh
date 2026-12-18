@@ -1,16 +1,15 @@
 #!/bin/bash
-# Build the app and its proof bundle for the proof simulator, with the derived
-# data path and settings proof.sh uses, so the proof's first `xcodebuild test`
-# finds them built. Needs the FFI outputs and ios/build/simulators.
+# Build the app for the simulator created by this CI job.
 
 set -euo pipefail
 
-ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 BUILD="$ROOT/ios/build"
-UDID=$(head -n 1 "$BUILD/simulators")
+UDID="${1:?Pass the simulator UDID}"
 echo "Xcode at $(xcode-select -p)"
-xcodebuild build-for-testing \
+xcodebuild build \
   -project "$ROOT/ios/LastSocial.xcodeproj" \
+  -configuration Debug \
   -scheme LastSocial \
   -destination "platform=iOS Simulator,id=$UDID" \
   -destination-timeout 180 \
@@ -20,4 +19,4 @@ xcodebuild build-for-testing \
   CODE_SIGNING_ALLOWED=YES \
   CODE_SIGNING_REQUIRED=NO \
   -quiet
-echo "app built for testing"
+echo "Last Social built for the simulator"
