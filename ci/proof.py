@@ -819,9 +819,9 @@ def compile_sources():
             "the phone setup document names a removed schema field")
     gates = (ROOT / ".github" / "workflows" / "product-gates.yml").read_text(encoding="utf-8")
     required = (ROOT / ".github" / "workflows" / "ci-required.yml").read_text(encoding="utf-8")
-    pin = "e3a73e828f3eeea79d84325e860e3db0327c3314"
+    pin = "fc6a0f1858d73d9c90bfb2f38333714629510855"
     require(f"app-lastdb-gates.yml@{pin}" in gates,
-            "product-gates must pin EdgeVector/.github app-lastdb-gates to the dual-gate squash")
+            "product-gates must pin EdgeVector/.github app-lastdb-gates to the reviewed stable refresh revision")
     require("pull_request_target" not in gates and "pull_request_target" not in required,
             "CI must not use pull_request_target")
     require("secrets." not in gates, "product-gates must not read repository secrets")
