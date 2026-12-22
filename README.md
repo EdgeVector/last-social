@@ -49,6 +49,16 @@ contact command and reads no contact from the database list. A contact, the
 signed key card one person gives another, is made by People:
 `people contact --out FILE`.
 
+## Agent skills
+
+The signed app archive includes both skills. Inspect the installed version with
+`lastdb app skills list last-social --json` and read the instructions for a task.
+
+```sh
+lastdb app skills show last-social last-social-read-feed
+lastdb app skills show last-social last-social-create-post
+```
+
 ## Run it locally
 
 Use a LastDB that binds app API 6. Last Social uses a synchronous Python client generated from
@@ -137,7 +147,7 @@ last-social feed --db family --cursor POST_ID
 
 ```sh
 last-social show social/Post POST_ID --db family
-last-social show social/Reaction "social/Post:POST_ID" RANGE --db family --range RANGE
+last-social show social/Reaction "social/Post:POST_ID" --db family --range RANGE
 ```
 
 `record create` writes one record of any of the seven schemas. Album and photo
