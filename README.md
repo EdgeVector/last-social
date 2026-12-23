@@ -249,11 +249,3 @@ and you can delete them. The node does the signing, sealing and addressing
 `acceptLink`); the app keeps the slot counter, the cursor and the invites in
 one file. Local development uses the loopback mailbox at `/m/<address>`.
 A joined database needs a version 2 share link.
-
-## Contributing
-
-Open issues and pull requests in this repository. LastDB's
-[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
-and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
-apply here too. Ask questions in
-[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).
