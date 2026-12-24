@@ -43,6 +43,8 @@ def parser():
     feed = nouns.add_parser("feed", parents=[shared], help="Local feed, 30 posts per page")
     feed.add_argument("--db", required=True, help="Database name or id, for example family")
     feed.add_argument("--cursor", help="Post id of the last post on the previous page")
+    feed.add_argument("--thumbnail-data", action="store_true",
+                      help="Include each thumbnail's base64 bytes. Left out by default")
 
     show = nouns.add_parser("show", parents=[shared], help="Read one record by schema and key")
     show.add_argument("schema", help="social/Post or Post. One of: " + ", ".join(SCHEMAS))

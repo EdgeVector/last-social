@@ -40,7 +40,7 @@ def dispatch(client, args):
     if args.noun == "photo":
         return open_photo(client, database, args.photo_id, out=args.out)
     if args.noun == "feed":
-        return load_feed(client, database, cursor=args.cursor)
+        return load_feed(client, database, cursor=args.cursor, thumbnail_data=args.thumbnail_data)
     if args.noun == "show":
         return read_record(client, database, args.schema, args.key, args.range)
     if args.noun == "record":

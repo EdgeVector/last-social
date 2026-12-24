@@ -1,8 +1,9 @@
 """Keyed reads and creates for the seven social schemas.
 
-`post create` writes a post. `album create` writes a photo, an album, its
-items, and the album post through `create_record`. A Photo create can attach
-the original file and the thumbnail. `record create` stays the general writer.
+`post create` writes a post through `create_record`. `album create` writes
+each photo through it, then sends the album, its items, and the album post as
+one list of `create_mutation` results. A Photo create can attach the original
+file and the thumbnail. `record create` stays the general writer.
 """
 
 from __future__ import annotations
@@ -37,7 +38,10 @@ def point(schema, key, range_key):
 
 
 def read_result(client, item):
-    result = client.read([item])[0]
+    return check_records_result(client.read([item])[0])
+
+
+def check_records_result(result):
     if not isinstance(result, dict):
         raise AppError("LastDB returned an invalid read result")
     if result.get("kind") == "error":
@@ -64,6 +68,22 @@ def one_row(schema, result):
     if not isinstance(fields, dict) or not isinstance(revision, str) or not revision:
         raise AppError("LastDB returned an invalid record")
     return row
+
+
+def read_points(client, database, schema, point_keys, *, batch=32):
+    """One row or None for each key, in order. A batch is one read request.
+
+    The batch is under the 64-read limit so that a page of records with inline
+    thumbnails stays a few megabytes.
+    """
+    rows = []
+    for start in range(0, len(point_keys), batch):
+        items = [{"kind": "key", "database": database, "schema": schema, "key": key}
+                 for key in point_keys[start:start + batch]]
+        for result in client.read(items):
+            check_records_result(result)
+            rows.append(one_row(schema, result) if result.get("records") != [] else None)
+    return rows
 
 
 def read_point(client, database, schema, point_key, *, file=False):
@@ -146,7 +166,8 @@ def attachment(value, label):
     return attached
 
 
-def create_record(client, database, schema, key, range_key, record, *, file=None, inline_file=None):
+def create_mutation(schema, key, range_key, record, *, file=None, inline_file=None):
+    """One create for a `write` mutation list."""
     schema = canonical_schema(schema)
     point_key = point(schema, key, range_key)
     mutation = {
@@ -163,6 +184,12 @@ def create_record(client, database, schema, key, range_key, record, *, file=None
     inline = attachment(inline_file, "inline file")
     if inline is not None:
         mutation["inline_file"] = inline
+    return mutation
+
+
+def create_record(client, database, schema, key, range_key, record, *, file=None, inline_file=None):
+    mutation = create_mutation(schema, key, range_key, record, file=file, inline_file=inline_file)
+    schema, point_key = mutation["schema"], mutation["key"]
     revision = client.write(database, [mutation])[0]
     created = {"schema": schema, "key": point_key["hash"], "revision": revision}
     if "range" in point_key:

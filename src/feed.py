@@ -47,7 +47,8 @@ def collect_changes(client, database, database_id):
     so a replaced database is noticed.
     """
     saved = load(client, database_id)
-    page = client.changes(database, after=0, schemas=[POST])
+    # Only the feed id is used. limit 0 returns the head and no entries.
+    page = client.changes(database, after=0, schemas=[POST], limit=0)
     if not isinstance(page, dict):
         raise AppError("LastDB returned a changes page with no entries")
     page_id = page.get("id")
@@ -113,7 +114,7 @@ def page_of(posts, cursor, limit):
     return page, next_cursor
 
 
-def load_feed(client, database, *, cursor=None, limit=FEED_LIMIT):
+def load_feed(client, database, *, cursor=None, limit=FEED_LIMIT, thumbnail_data=False):
     database_id = client.database_id(database)
     saved, feed_id, post_ids = collect_changes(client, database_id, database_id)
     seen = remember(saved, post_ids)
@@ -143,5 +144,6 @@ def load_feed(client, database, *, cursor=None, limit=FEED_LIMIT):
     page, next_cursor = page_of(posts, cursor, limit)
     for post in page:
         if post["kind"] == "album" and post["album_id"]:
-            post["thumbnails"] = feed_thumbnails(client, database_id, post["album_id"])
+            post["thumbnails"] = feed_thumbnails(
+                client, database_id, post["album_id"], data=thumbnail_data)
     return {"posts": page, "next_cursor": next_cursor}
