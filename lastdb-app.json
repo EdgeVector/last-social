@@ -7,7 +7,14 @@
   "metadata": {
     "display_name": "Last Social",
     "description": "A family and friends feed on the LastDB social schemas.",
-    "homepage_url": "https://github.com/EdgeVector/last-social"
+    "homepage_url": "https://github.com/EdgeVector/last-social",
+    "category": "social-networking",
+    "tags": [
+      "family",
+      "feed",
+      "friends",
+      "photos"
+    ]
   },
   "contract_surfaces": [
     "http"
