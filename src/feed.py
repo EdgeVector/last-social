@@ -13,6 +13,7 @@ from albums import feed_thumbnails
 from errors import AppError
 from schemas import FEED_LIMIT, POST
 from seen import load, remember, save
+from threads import add_counts
 
 
 def parse_time(value):
@@ -146,4 +147,5 @@ def load_feed(client, database, *, cursor=None, limit=FEED_LIMIT, thumbnail_data
         if post["kind"] == "album" and post["album_id"]:
             post["thumbnails"] = feed_thumbnails(
                 client, database_id, post["album_id"], data=thumbnail_data)
+    add_counts(client, database_id, page)
     return {"posts": page, "next_cursor": next_cursor}

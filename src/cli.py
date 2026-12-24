@@ -2,7 +2,7 @@
 
 import argparse
 
-from schemas import SCHEMAS
+from schemas import REACTION_KINDS, SCHEMAS
 
 
 def parser():
@@ -45,6 +45,21 @@ def parser():
     feed.add_argument("--cursor", help="Post id of the last post on the previous page")
     feed.add_argument("--thumbnail-data", action="store_true",
                       help="Include each thumbnail's base64 bytes. Left out by default")
+
+    comment = nouns.add_parser("comment", help="Comments on a post").add_subparsers(
+        dest="verb", required=True, metavar="VERB")
+    comment_add = comment.add_parser("add", parents=[shared], help="Comment on one post")
+    comment_add.add_argument("post_id", help="Post id from the feed")
+    comment_add.add_argument("--db", required=True, help="Database name or id, for example family")
+    comment_add.add_argument("--text", required=True, help="Comment text")
+    comment_list = comment.add_parser("list", parents=[shared], help="List the comments on one post, oldest first")
+    comment_list.add_argument("post_id", help="Post id from the feed")
+    comment_list.add_argument("--db", required=True, help="Database name or id, for example family")
+
+    reaction = nouns.add_parser("react", parents=[shared], help="Set this node's reaction to one post")
+    reaction.add_argument("post_id", help="Post id from the feed")
+    reaction.add_argument("kind", choices=REACTION_KINDS, help="One reaction per person. A new kind replaces the old")
+    reaction.add_argument("--db", required=True, help="Database name or id, for example family")
 
     show = nouns.add_parser("show", parents=[shared], help="Read one record by schema and key")
     show.add_argument("schema", help="social/Post or Post. One of: " + ", ".join(SCHEMAS))

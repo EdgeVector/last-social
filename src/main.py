@@ -24,6 +24,9 @@ def emit(result, as_json, stream):
                 print(f"  {post['body']}")
             for thumb in post.get("thumbnails") or []:
                 print(f"  thumb {thumb['position']} {thumb['photo_id']} {thumb['sha256']} {thumb['size']}")
+            if post["comment_count"] or post["reaction_counts"]:
+                reactions = "".join(f", {kind} {n}" for kind, n in sorted(post["reaction_counts"].items()))
+                print(f"  comments {post['comment_count']}{reactions}")
         if result.get("next_cursor"):
             print(f"next: {result['next_cursor']}")
         return
