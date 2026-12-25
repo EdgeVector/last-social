@@ -295,11 +295,13 @@ def prove_feed(home, secret):
     print("feed newest first: " + " ".join(ids), flush=True)
 
 
-def link_launcher():
-    """The managed installer starts restricted apps from ~/.local/bin/lastdb."""
+def link_launcher(proof_root):
+    """Put the managed installer's launcher inside the proof-owned HOME."""
     target = shutil.which("lastdb")
     require(bool(target), "lastdb is not on PATH")
-    destination = Path.home() / ".local" / "bin" / "lastdb"
+    home = Path.home().resolve()
+    require(home == proof_root / "home", "refusing to install a launcher outside the proof-owned HOME")
+    destination = home / ".local" / "bin" / "lastdb"
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_symlink() or destination.exists():
         destination.unlink()
@@ -631,15 +633,19 @@ def prove_node():
     source = os.environ.get("LASTDB_SOURCE_COMMIT")
     if release and channel and source:
         print(f"released {channel} LastDB {release} source {source}", flush=True)
-    link_launcher()
     root = Path(tempfile.mkdtemp(prefix="ls-m1-", dir="/tmp")).resolve()
     os.chmod(root, 0o700)
+    original_home = os.environ.get("HOME")
     home_a = root / "A"
     phrase_file = home_a / "recovery-phrase.txt"
     home_b = root / "B"
     relay_process = daemon_a = daemon_b = None
     relay_log = None
     try:
+        proof_home = root / "home"
+        proof_home.mkdir(mode=0o700)
+        os.environ["HOME"] = str(proof_home)
+        link_launcher(root)
         relay_process, relay, relay_log = start_relay(root)
         init_home(home_a, phrase_file)
         daemon_a = start_daemon(home_a, relay)
@@ -781,6 +787,10 @@ def prove_node():
         stop_process(relay_process)
         if relay_log is not None:
             relay_log.close()
+        if original_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = original_home
         shutil.rmtree(root, ignore_errors=True)
 
 
