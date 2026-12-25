@@ -5,6 +5,7 @@ from errors import AppError
 from feed import load_feed
 from posts import create_post
 from records import create_record, load_record, read_record
+from threads import add_comment, list_comments, react
 
 
 REQUIRED_EXTENSIONS = ("databases", "changes")
@@ -40,7 +41,13 @@ def dispatch(client, args):
     if args.noun == "photo":
         return open_photo(client, database, args.photo_id, out=args.out)
     if args.noun == "feed":
-        return load_feed(client, database, cursor=args.cursor)
+        return load_feed(client, database, cursor=args.cursor, thumbnail_data=args.thumbnail_data)
+    if args.noun == "comment":
+        if args.verb == "add":
+            return add_comment(client, database, args.post_id, args.text)
+        return list_comments(client, database, args.post_id)
+    if args.noun == "react":
+        return react(client, database, args.post_id, args.kind)
     if args.noun == "show":
         return read_record(client, database, args.schema, args.key, args.range)
     if args.noun == "record":

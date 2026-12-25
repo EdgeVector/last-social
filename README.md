@@ -121,8 +121,11 @@ reads the local changes feed (`POST /app/x/changes`) for this device's feed id.
 That list is numbered on this device's author stream. A restore starts a new
 stream, so the list does not contain posts the snapshot already held. Order
 is `min(created_at, first_seen_at)`, newest first, 30 posts per page.
-`--cursor` is the last post id of the previous page. An album post includes
-its thumbnails from `inline_file.data`, in album order. `first_seen_at` is
+`--cursor` is the last post id of the previous page. An album post lists its
+thumbnails in album order: `photo_id`, `position`, `sha256`, `media_type`, and
+`size`. **Changed in 0.7.0:** the base64 bytes (`data`) are left out unless you
+pass `--thumbnail-data`. Each post also has `comment_count` and
+`reaction_counts`, a map from reaction kind to count. `first_seen_at` is
 when this device first saw the post. The changes feed has no timestamp, so
 the app stores that moment in its own data directory, under the database id.
 A tie breaks by `post_id` descending. A `created_at` in the future does not
@@ -131,6 +134,7 @@ sort ahead of the moment this device saw the post.
 ```sh
 last-social feed --db family
 last-social feed --db family --cursor POST_ID
+last-social feed --db family --thumbnail-data
 ```
 
 `show` reads one record. Album items, comments, and reactions take `--range`.
@@ -145,6 +149,19 @@ commands use the same writer and add the file attachments.
 
 ```sh
 last-social record create social/Album --db family --key album-family --record '{"title":"Family",...}'
+```
+
+`comment add`, `comment list`, and `react` work on one post, with the same keys
+the iPhone app reads: the hash is `social/Post:<post id>`, a comment's range is
+a UUID v7, and a reaction's range is this node's key, so a new kind replaces
+the old one. The kinds are `like`, `love`, `laugh`, `wow`, `sad`, and `care`.
+In a database another node owns, the write is a proposal and the command
+reports `"status": "pending"`; do not send it again.
+
+```sh
+last-social comment add POST_ID --db family --text "Lovely."
+last-social comment list POST_ID --db family
+last-social react POST_ID love --db family
 ```
 
 `check` confirms the app socket offers `databases` and `changes`. The installer runs it.

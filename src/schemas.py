@@ -22,6 +22,10 @@ ALBUM = "social/Album"
 ALBUM_ITEM = "social/AlbumItem"
 PHOTO = "social/Photo"
 POST = "social/Post"
+COMMENT = "social/Comment"
+REACTION = "social/Reaction"
+# The kinds the manifest names. The phone app accepts the same six.
+REACTION_KINDS = ("like", "love", "laugh", "wow", "sad", "care")
 POST_KINDS = frozenset({"text", "photos", "album"})
 # One local feed page. `feed --cursor` starts after the last post of the previous page.
 FEED_LIMIT = 30

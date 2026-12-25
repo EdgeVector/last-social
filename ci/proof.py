@@ -538,7 +538,7 @@ def all_posts(home, secret, selector="family"):
     posts = []
     cursor = None
     for page_number in range(1, 11):
-        args = ["feed", "--db", selector]
+        args = ["feed", "--db", selector, "--thumbnail-data"]
         if cursor:
             args.extend(["--cursor", cursor])
         page = app_json(home, *args, secret=secret, timeout=120, quiet=True, selector=selector)

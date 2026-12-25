@@ -5,7 +5,8 @@ and sends that thumbnail as inline_file. A Photo already stored at that hash is
 reused, so a second album can include it. The original goes out as the record
 file on the same Photo create. LastDB uploads that blob before it appends the
 record, which is what the relay requires. Album, AlbumItem, and the album Post
-are written after every Photo create has been applied.
+are written after every Photo create has been applied, in one `write` request,
+so they commit all or nothing.
 
 GPS and other EXIF stay out of the thumbnail and out of the Photo record.
 `photo open` reads the original through file.local. A cloud-only file has no
@@ -21,7 +22,7 @@ from pathlib import Path
 from errors import AppError
 from photos import load_image, sha256, write_thumbnail
 from posts import now, uuid7
-from records import create_record, read_point, read_range, read_result
+from records import create_mutation, create_record, read_point, read_points, read_range
 from schemas import ALBUM, ALBUM_ITEM, PHOTO, POST
 
 
@@ -34,24 +35,6 @@ def node_key(client):
     if not isinstance(key, str) or len(key) != 64:
         raise AppError("LastDB did not return this node's public key")
     return key
-
-
-def find_photo(client, database, photo_id):
-    """The Photo already stored at this content hash, or None."""
-    result = read_result(client, {"kind": "key", "database": database, "schema": PHOTO, "key": {"hash": photo_id}})
-    rows = result.get("records")
-    if not isinstance(rows, list):
-        raise AppError("LastDB returned a read result with no records")
-    if not rows:
-        return None
-    row = rows[0]
-    if not isinstance(row, dict) or not {"key", "revision", "record", "file", "inline_file"} <= set(row):
-        raise AppError("LastDB returned an invalid record")
-    record = row["record"]
-    revision = row["revision"]
-    if not isinstance(record, dict) or not isinstance(revision, str) or not revision:
-        raise AppError("LastDB returned an invalid record")
-    return row
 
 
 def create_album(client, database, title, photos, description=""):
@@ -73,10 +56,10 @@ def create_album(client, database, title, photos, description=""):
     when = now()
     post_id = uuid7()
     stored = []
-    for position, photo in enumerate(loaded, start=1):
-        # The Photo key is the content hash, so a second album, or a retry
-        # after a partial create, finds the record and does not create it again.
-        existing = find_photo(client, database, photo["sha256"])
+    # The Photo key is the content hash, so a second album, or a retry after a
+    # partial create, finds the record and does not create it again.
+    found = read_points(client, database, PHOTO, [{"hash": photo["sha256"]} for photo in loaded])
+    for position, (photo, existing) in enumerate(zip(loaded, found), start=1):
         if existing is not None:
             thumb = thumbnail_fields(existing.get("inline_file"), photo["sha256"], position)
             stored.append({
@@ -123,30 +106,33 @@ def create_album(client, database, title, photos, description=""):
             "thumbnail_bytes": thumb_size,
             "reused": False,
         })
-    create_record(client, database, ALBUM, post_id, None, {
+    mutations = [create_mutation(ALBUM, post_id, None, {
         "title": title.strip(),
         "description": description,
         "cover_photo_id": stored[0]["photo_id"],
         "created_at": when,
-    })
+    })]
     for photo in stored:
-        create_record(client, database, ALBUM_ITEM, post_id, photo["photo_id"], {
+        mutations.append(create_mutation(ALBUM_ITEM, post_id, photo["photo_id"], {
             "photo_id": photo["photo_id"],
             "added_by": added_by,
             "position": photo["position"],
-        })
-    post = create_record(client, database, POST, post_id, None, {
+        }))
+    mutations.append(create_mutation(POST, post_id, None, {
         "title": title.strip(),
         "body": description,
         "kind": "album",
         "album_id": post_id,
         "created_at": when,
         "updated_at": when,
-    })
+    }))
+    revisions = client.write(database, mutations)
+    if len(revisions) != len(mutations):
+        raise AppError("LastDB returned an incomplete write reply")
     return {
         "post_id": post_id,
         "album_id": post_id,
-        "revision": post["revision"],
+        "revision": revisions[-1],
         "created_at": when,
         "photos": stored,
     }
@@ -187,8 +173,12 @@ def open_photo(client, database, photo_id, out=None):
     }
 
 
-def feed_thumbnails(client, database, album_id):
-    """Ordered thumbnails for one album, from each Photo's inline_file."""
+def feed_thumbnails(client, database, album_id, *, data=False):
+    """Ordered thumbnails for one album, from each Photo's inline_file.
+
+    The base64 bytes are checked against the record either way. They are
+    returned only when `data` is true.
+    """
     rows = read_range(client, database, ALBUM_ITEM, album_id)
     items = []
     for row in rows:
@@ -202,10 +192,14 @@ def feed_thumbnails(client, database, album_id):
         items.append((position, photo_id))
     items.sort()
     thumbnails = []
-    for position, photo_id in items:
-        row = read_point(client, database, PHOTO, {"hash": photo_id})
-        inline = row.get("inline_file") if isinstance(row, dict) else None
-        thumbnails.append(thumbnail_fields(inline, photo_id, position))
+    rows = read_points(client, database, PHOTO, [{"hash": photo_id} for _position, photo_id in items])
+    for (position, photo_id), row in zip(items, rows):
+        if row is None:
+            raise AppError(f"no {PHOTO} record at that key")
+        thumbnail = thumbnail_fields(row.get("inline_file"), photo_id, position)
+        if not data:
+            del thumbnail["data"]
+        thumbnails.append(thumbnail)
     return thumbnails
 
 

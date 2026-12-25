@@ -1,7 +1,7 @@
 {
   "app_id": "last-social",
   "app_api_version": 6,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "source": "https://github.com/EdgeVector/last-social.git",
   "audience": "public",
   "metadata": {

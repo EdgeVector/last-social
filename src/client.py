@@ -75,6 +75,13 @@ class Client:
             raise AppError("LastDB returned an incomplete read batch")
         return results
 
+    def propose(self, database, mutations):
+        """A write that may queue. Returns the reply: `applied`, or `pending` for a proposal."""
+        reply = self.call("write", {"database": database, "mutations": mutations})
+        if reply.get("status") not in ("applied", "pending"):
+            raise AppError("LastDB returned a write reply with no known status")
+        return reply
+
     def write(self, database, mutations):
         reply = self.call("write", {"database": database, "mutations": mutations})
         if reply.get("status") != "applied":
