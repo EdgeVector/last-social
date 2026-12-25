@@ -1,7 +1,17 @@
 {
   "app_id": "last-social",
   "app_api_version": 6,
-  "version": "0.6.0",
+  "version": "0.6.1",
+  "skills": {
+    "last-social-read-feed": {
+      "path": "skills/last-social-read-feed/SKILL.md",
+      "description": "Read a Last Social feed, page through posts, or look up a post in a chosen Family database."
+    },
+    "last-social-create-post": {
+      "path": "skills/last-social-create-post/SKILL.md",
+      "description": "Create and verify a text post in a specified Last Social database when the user has asked to share it."
+    }
+  },
   "source": "https://github.com/EdgeVector/last-social.git",
   "audience": "public",
   "metadata": {

@@ -1,6 +1,6 @@
 # Last Social compatibility
 
-Last Social 0.6.0 requires App API 6 and People `^5.0.0`. The command line,
+Last Social 0.6.1 requires App API 6 and People `^5.0.0`. The command line,
 JSON feed, attachments, phone pairing and sharing flows are still evolving.
 The app is experimental. Increment the minor version on an incompatible
 change and the patch version on a compatible fix.
