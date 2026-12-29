@@ -13,9 +13,10 @@ on:
         type: boolean
         default: false
 
+# Branch push and PR create/edit/merge use secrets.GH_PAT (CASCADE_GIT_TOKEN).
+# github.token is only for read-only release lookups.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: lastdb-cascade
@@ -55,17 +56,39 @@ jobs:
                   raise RuntimeError(f"failed ({r.returncode}): {' '.join(cmd)}\n{r.stderr}")
               return r.stdout.strip()
 
+          def cascade_pat():
+              """Return CASCADE_GIT_TOKEN (secrets.GH_PAT). Fail clearly when missing."""
+              token = os.environ.get("CASCADE_GIT_TOKEN", "").strip()
+              if not token:
+                  raise RuntimeError(
+                      "CASCADE_GIT_TOKEN (secrets.GH_PAT) is required to push the cascade branch "
+                      "and to create or update its pull request; github.token cannot create PRs here."
+                  )
+              if any(char.isspace() for char in token):
+                  raise RuntimeError("CASCADE_GIT_TOKEN must not contain whitespace")
+              return token
+
           def push_env():
+              """Authenticate Git smart HTTP with CASCADE_GIT_TOKEN only (no github.token fallback)."""
+              token = cascade_pat()
               env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
-              tok = os.environ.get("CASCADE_GIT_TOKEN") or os.environ.get("GH_TOKEN") or ""
-              if tok:
-                  cred = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
-                  env.update({
-                      "GIT_CONFIG_COUNT": "1",
-                      "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-                      "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {cred}",
-                      "GIT_TERMINAL_PROMPT": "0",
-                  })
+              cred = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+              env.update({
+                  "GIT_CONFIG_COUNT": "1",
+                  "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                  "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {cred}",
+                  "GIT_TERMINAL_PROMPT": "0",
+              })
+              return env
+
+          def pr_env():
+              """Child env carrying CASCADE_GIT_TOKEN as GH_TOKEN for PR create/edit/merge.
+
+              A PAT-authored PR triggers pull_request checks without an amend/force-push.
+              """
+              token = cascade_pat()
+              env = {key: value for key, value in os.environ.items() if key != "GITHUB_TOKEN"}
+              env["GH_TOKEN"] = token
               return env
 
           rels = json.loads(run(["gh", "release", "list", "-R", "EdgeVector/lastdb", "--limit", "30", "--json", "tagName,isDraft"]))
@@ -85,6 +108,10 @@ jobs:
               print("DRY_RUN=true: skipping PR.")
               raise SystemExit(0)
 
+          # Require the PAT before mutating so a missing secret fails before a branch push.
+          push = push_env()
+          gh_pr = pr_env()
+
           run(["git", "checkout", "-B", BRANCH, "origin/main"])
           sha_path.write_text(f"{target}\n", encoding="utf-8")
           run(["git", "config", "user.name", "EdgeVector Cascade"])
@@ -92,17 +119,16 @@ jobs:
           run(["git", "add", "ios/LASTDB_SHA"])
           title = f"Bump ios/LASTDB_SHA to {target[:9]} ({tag})"
           run(["git", "commit", "-m", title])
-          run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=push_env())
+          # Force-with-lease recovers when cascade/lastdb-sync already exists with no open PR.
+          run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=push)
 
-          existing = json.loads(run(["gh", "pr", "list", "-R", REPO, "--head", BRANCH, "--state", "open", "--json", "number,url"]))
+          existing = json.loads(run(["gh", "pr", "list", "-R", REPO, "--head", BRANCH, "--state", "open", "--json", "number,url"], env=gh_pr))
           body = f"Automated cascade: updates `ios/LASTDB_SHA` from `{current[:9]}` to `{target}` (`{tag}`)."
           if existing:
               url = existing[0]["url"]
-              run(["gh", "pr", "edit", str(existing[0]["number"]), "-R", REPO, "--title", title, "--body", body])
+              run(["gh", "pr", "edit", str(existing[0]["number"]), "-R", REPO, "--title", title, "--body", body], env=gh_pr)
           else:
-              url = run(["gh", "pr", "create", "-R", REPO, "--head", BRANCH, "--base", "main", "--title", title, "--body", body])
-              run(["git", "commit", "--amend", "--no-edit"])
-              run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=push_env())
-          run(["gh", "pr", "merge", url, "--auto", "--squash"], check=False)
+              url = run(["gh", "pr", "create", "-R", REPO, "--head", BRANCH, "--base", "main", "--title", title, "--body", body], env=gh_pr)
+          run(["gh", "pr", "merge", url, "--auto", "--squash"], env=gh_pr, check=False)
           print(f"PR ready: {url}")
           PY
