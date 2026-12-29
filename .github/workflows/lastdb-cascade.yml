@@ -1,0 +1,108 @@
+name: LastDB iOS SHA cascade
+
+# Syncs ios/LASTDB_SHA daily (or on manual dispatch) to the newest verified
+# EdgeVector/lastdb nightly commit and opens/updates a single PR (`cascade/lastdb-sync`).
+
+on:
+  schedule:
+    - cron: "30 9 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check whether ios/LASTDB_SHA is behind without opening a PR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: lastdb-cascade
+  cancel-in-progress: false
+
+jobs:
+  cascade:
+    name: Sync ios/LASTDB_SHA to latest verified LastDB nightly
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check latest nightly SHA and open/update PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CASCADE_GIT_TOKEN: ${{ secrets.GH_PAT }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess
+          from pathlib import Path
+
+          REPO = os.environ["REPO"]
+          BRANCH = "cascade/lastdb-sync"
+          DRY_RUN = os.environ.get("DRY_RUN", "false").lower() == "true"
+
+          def run(cmd, env=None, check=True):
+              r = subprocess.run(cmd, env=env, text=True, capture_output=True, check=False)
+              if check and r.returncode != 0:
+                  raise RuntimeError(f"failed ({r.returncode}): {' '.join(cmd)}\n{r.stderr}")
+              return r.stdout.strip()
+
+          def push_env():
+              env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
+              tok = os.environ.get("CASCADE_GIT_TOKEN") or os.environ.get("GH_TOKEN") or ""
+              if tok:
+                  cred = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+                  env.update({
+                      "GIT_CONFIG_COUNT": "1",
+                      "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                      "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {cred}",
+                      "GIT_TERMINAL_PROMPT": "0",
+                  })
+              return env
+
+          rels = json.loads(run(["gh", "release", "list", "-R", "EdgeVector/lastdb", "--limit", "30", "--json", "tagName,isDraft"]))
+          tag = next((r["tagName"] for r in rels if not r.get("isDraft") and re.fullmatch(r"nightly-\d{8}-[0-9a-f]{7,40}", r.get("tagName") or "")), None)
+          if not tag:
+              print("No published nightly release found; skipping.")
+              raise SystemExit(0)
+          short_sha = tag.rsplit("-", 1)[-1]
+          target = run(["gh", "api", f"repos/EdgeVector/lastdb/commits/{short_sha}", "--jq", ".sha"])
+          sha_path = Path("ios/LASTDB_SHA")
+          current = sha_path.read_text(encoding="utf-8").strip()
+          if current == target:
+              print(f"ios/LASTDB_SHA is already at {target[:9]}.")
+              raise SystemExit(0)
+          print(f"ios/LASTDB_SHA bump: {current[:9]} -> {target[:9]} ({tag})")
+          if DRY_RUN:
+              print("DRY_RUN=true: skipping PR.")
+              raise SystemExit(0)
+
+          run(["git", "checkout", "-B", BRANCH, "origin/main"])
+          sha_path.write_text(f"{target}\n", encoding="utf-8")
+          run(["git", "config", "user.name", "EdgeVector Cascade"])
+          run(["git", "config", "user.email", "187236420+edgevector-bot@users.noreply.github.com"])
+          run(["git", "add", "ios/LASTDB_SHA"])
+          title = f"Bump ios/LASTDB_SHA to {target[:9]} ({tag})"
+          run(["git", "commit", "-m", title])
+          run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=push_env())
+
+          existing = json.loads(run(["gh", "pr", "list", "-R", REPO, "--head", BRANCH, "--state", "open", "--json", "number,url"]))
+          body = f"Automated cascade: updates `ios/LASTDB_SHA` from `{current[:9]}` to `{target}` (`{tag}`)."
+          if existing:
+              url = existing[0]["url"]
+              run(["gh", "pr", "edit", str(existing[0]["number"]), "-R", REPO, "--title", title, "--body", body])
+          else:
+              url = run(["gh", "pr", "create", "-R", REPO, "--head", BRANCH, "--base", "main", "--title", title, "--body", body])
+              run(["git", "commit", "--amend", "--no-edit"])
+              run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=push_env())
+          run(["gh", "pr", "merge", url, "--auto", "--squash"], check=False)
+          print(f"PR ready: {url}")
+          PY
