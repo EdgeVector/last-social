@@ -75,7 +75,9 @@ name = "uniffi-bindgen"
 path = "src/main.rs"
 
 [dependencies]
-uniffi = { version = "=$UNIFFI", features = ["cli"] }
+# Match lastdb_ffi's bindgen features. We read the compiled library directly.
+# The default cargo-metadata feature adds dependencies outside the pinned lockfile.
+uniffi = { version = "=$UNIFFI", default-features = false, features = ["cli", "macro-scaffolding"] }
 
 [workspace]
 EOF
