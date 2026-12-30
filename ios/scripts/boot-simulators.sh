@@ -1,6 +1,5 @@
 #!/bin/bash
-# Create a simulator owned by this GitHub Actions job. Delay boot on a warm
-# cache so simulator startup does not slow down the app build.
+# Create the destination for this job. The workflow boots it after the build.
 set -euo pipefail
 : "${GITHUB_OUTPUT:?This script requires the GitHub Actions step output file}"
 
