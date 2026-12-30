@@ -27,9 +27,7 @@ jobs:
   proof:
     name: Simulator proof
     runs-on: macos-latest
-    # A run on a warm cache, also after a LastDB pin change, takes under 10
-    # minutes. A cold run (new toolchain or cache layout) builds every crate
-    # once and saves the cache from main; give it room to finish.
+    # Leave room for a full rebuild when the toolchain or cache layout changes.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,8 +56,7 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ios-ffi-out-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.keys.outputs.outputs }}
-      # On a cold cache, boot while Rust builds. With cached FFI outputs,
-      # build the app first to avoid competing with the simulator for CPU.
+      # Xcode needs the destination ID, but the simulator can stay shut down.
       - name: Create an isolated simulator
         id: simulator
         run: ios/scripts/boot-simulators.sh
@@ -68,16 +65,11 @@ jobs:
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
         run: ios/scripts/build-app.sh "$UDID"
-      - name: Start the simulator
-        env:
-          UDID: ${{ steps.simulator.outputs.udid }}
-        run: xcrun simctl boot "$UDID"
       - name: Install Rust
         if: steps.outputs.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
-            --target aarch64-apple-ios-sim --target aarch64-apple-ios
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios-sim
           rustup default "$RUST_TOOLCHAIN"
       # A new pin falls back to the newest cargo build of an older pin. Cargo
       # rebuilds the LastDB crates (new checkout, new mtimes) and reuses every
@@ -126,6 +118,12 @@ jobs:
             ios/build/liblastdb_ffi-sim.a
             ios/build/bin
           key: ${{ steps.outputs.outputs.cache-primary-key }}
+      # First boot saturates the Mac runner. Finish the app and cache transfers
+      # first, including when a new LastDB pin requires a fresh XCFramework.
+      - name: Start the simulator
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl boot "$UDID"
       - name: Install and launch Last Social
         timeout-minutes: 10
         env:

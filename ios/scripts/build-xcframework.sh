@@ -45,11 +45,17 @@ fi
 echo "lastdb $PIN"
 
 cd "$SRC"
-rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+TARGET_MODE="${LAST_SOCIAL_TARGET:-simulator}"
+if [[ "$TARGET_MODE" == "device-release" ]]; then
+  rustup target add aarch64-apple-ios
+elif [[ "${LAST_SOCIAL_DEVICE_SLICE:-1}" == "0" ]]; then
+  rustup target add aarch64-apple-ios-sim
+else
+  rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+fi
 
 SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-TARGET_MODE="${LAST_SOCIAL_TARGET:-simulator}"
 
 # Host work runs beside the iOS build, in its own target directory, so the two
 # do not wait on one cargo lock: a standalone UniFFI CLI (it reads the library's
