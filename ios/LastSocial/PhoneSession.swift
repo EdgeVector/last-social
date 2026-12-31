@@ -149,10 +149,23 @@ final class PhoneSession: @unchecked Sendable {
             throw PhoneError("this phone has no phrase to confirm")
         }
         try Self.redacted { try node.confirmRecoveryPhrase() }
+        let setup = try Self.finish(node)
+        self.node = nil
+        return setup
+    }
+
+    /// Make what a new phone starts with. A setup that was cut short goes on with the databases
+    /// it already made.
+    private static func finish(_ node: Node) throws -> PhoneSetup {
         let when = Self.timestamp()
         let setup = try Self.setupDocument()
-        let family = try Self.redacted { try node.createDatabase(name: Self.familyName, setup: setup) }
-        let friends = try Self.redacted { try node.createDatabase(name: Self.friendsName, setup: setup) }
+        let held = try Self.redacted { try node.listDatabases() }
+        func database(_ name: String) throws -> DatabaseInfo {
+            if let made = held.first(where: { $0.name == name }) { return made }
+            return try Self.redacted { try node.createDatabase(name: name, setup: setup) }
+        }
+        let family = try database(Self.familyName)
+        let friends = try database(Self.friendsName)
         guard family.name == Self.familyName, friends.name == Self.friendsName else {
             throw PhoneError("Family or Friends was not created")
         }
@@ -241,7 +254,6 @@ final class PhoneSession: @unchecked Sendable {
             postRecordJSON: posted.recordJSON,
             feed: readBack.feed
         )
-        self.node = nil
         return PhoneSetup(report: report, imageJPEG: photo.jpeg)
     }
 
@@ -769,13 +781,56 @@ extension PhoneSession {
         guard let photoKey else {
             throw PhoneError(trouble ?? "the paired phone did not sync a photo from Family")
         }
+        return try Self.read(
+            node, home: home, role: "paired", family: family, friends: friends, photoKey: photoKey,
+            pairingCleanupPending: stored.mailboxCleanupPending
+        )
+    }
+
+    /// Open the node that this phone made for itself, or restored, in an earlier run. Nil when
+    /// there is none. It needs no network: the feed syncs.
+    func openOwn() throws -> PhoneSetup? {
+        let home = try Self.homeURL(create: false)
+        guard FileManager.default.fileExists(atPath: home.appendingPathComponent("identity.key").path) else {
+            return nil
+        }
+        Self.suppressRecoveryPhraseLogging()
+        let node = try Self.redacted { try Node.open(dataDir: home.path, relayUrl: Self.relayURL()) }
+        defer { try? node.close() }
+        let listed = try Self.redacted { try node.listDatabases() }
+        // The ids are written last, so they say that setup ended. A restored name can be empty.
+        if let ids = try? Self.databaseIds(from: Self.supportRoot()),
+           let family = listed.first(where: { $0.id == ids[0] }),
+           let friends = listed.first(where: { $0.id == ids[1] }) {
+            let photos = try Self.redacted { try node.listRecords(database: family.id, schema: Self.photoSchema) }
+            guard let photoKey = photos.first?.hash else {
+                throw PhoneError("Family on this phone has no photo")
+            }
+            return try Self.read(node, home: home, role: "setup", family: family, friends: friends, photoKey: photoKey)
+        }
+        if listed.contains(where: { $0.name == Self.familyName || $0.name == Self.friendsName }) {
+            // The databases are made after the words are confirmed, so the person has them.
+            return try Self.finish(node)
+        }
+        // The app ended before the words were confirmed, and LastDB shows them only once.
+        // Nothing was written to this node: put it aside, so that setup or restore can start again.
+        try? node.close()
+        let aside = home.deletingLastPathComponent().appendingPathComponent("node-unfinished-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: home, to: aside)
+        return nil
+    }
+
+    private static func read(
+        _ node: Node, home: URL, role: String, family: DatabaseInfo, friends: DatabaseInfo,
+        photoKey: String, pairingCleanupPending: Bool? = nil
+    ) throws -> PhoneSetup {
         let readBack = try Self.readFeed(node: node, database: family.id, photoKey: photoKey)
         let device = try Self.deviceMark(node, home: home)
         guard let post = readBack.feed.first else {
-            throw PhoneError("the paired feed is empty")
+            throw PhoneError("the feed on this phone is empty")
         }
         let report = PhoneReport(
-            role: "paired",
+            role: role,
             nodeOpened: true,
             deviceId: device.id,
             deviceIdExcludedFromBackup: device.excluded,
@@ -797,7 +852,7 @@ extension PhoneSession {
             photoRecordJSON: readBack.photoJSON,
             postRecordJSON: post.recordJSON,
             feed: readBack.feed,
-            pairingCleanupPending: stored.mailboxCleanupPending
+            pairingCleanupPending: pairingCleanupPending
         )
         return PhoneSetup(report: report, imageJPEG: readBack.thumbnail)
     }

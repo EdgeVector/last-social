@@ -10,7 +10,7 @@ struct RootView: View {
     @State private var errorText: String?
     @State private var showRestore = false
     @State private var showPair = false
-    @State private var checkedPairing = false
+    @State private var checkedStored = false
 
     var body: some View {
         NavigationStack {
@@ -65,7 +65,7 @@ struct RootView: View {
             }
             .navigationTitle("Last Social")
             .task {
-                openStoredPairing()
+                openStored()
             }
             .sheet(isPresented: $showPair) {
                 PairView { paired in
@@ -142,15 +142,17 @@ struct RootView: View {
         }
     }
 
-    private func openStoredPairing() {
-        guard !checkedPairing else { return }
-        checkedPairing = true
+    /// Open what an earlier run left on this phone: a pairing, else the phone's own node.
+    private func openStored() {
+        guard !checkedStored else { return }
+        checkedStored = true
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let paired = try PhoneSession().openStoredPairing()
+                let phone = PhoneSession()
+                let stored = try phone.openStoredPairing() ?? PhoneSession.onCoreStack { try phone.openOwn() }
                 DispatchQueue.main.async {
-                    setup = paired
+                    setup = stored
                     busy = false
                 }
             } catch {
