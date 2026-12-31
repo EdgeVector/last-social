@@ -35,8 +35,14 @@ final class FeedNode: @unchecked Sendable {
     let node: Node
     let nodeKey: String
     private(set) var databases: [DatabaseInfo] = []
-    /// What the last write returned: a revision, or `pending:<id>` for a member's proposal.
-    private(set) var lastWrite = ""
+    /// Writes the owner of the database has yet to decide on: mutation id to database id.
+    private var proposed: [String: String] = [:]
+    private let proposals = NSLock()
+    /// One refresh at a time, so an older one never replaces what a newer one read.
+    private let turn = NSLock()
+    private var posts: [String: [FeedPost]] = [:]
+    /// How far this feed has read each database's change list.
+    private var heard: [String: (list: String, through: UInt64)] = [:]
 
     init(node: Node) throws {
         self.node = node
@@ -79,23 +85,32 @@ final class FeedNode: @unchecked Sendable {
         } + listed.filter { $0.name.hasSuffix(Sharing.receivedSuffix) }
     }
 
-    /// One sync turn. Returns the ids of the databases whose turn ran, the
-    /// ones that may have changed; a relay that does not report changes
-    /// returns every database.
-    func sync() throws -> [String] {
-        let changed = try PhoneSession.redacted { try node.syncChanged() }
+    /// Send what this phone wrote and read what others wrote, then reload the
+    /// databases whose records changed. Offline is part of the report.
+    func refresh() throws -> (posts: [String: [FeedPost]], report: SyncReport) {
+        turn.lock()
+        defer { turn.unlock() }
+        let report = try PhoneSession.redacted { try node.sync(budgetMs: 5000) }
         try loadDatabases()
-        return changed
+        for database in databases {
+            let news = try PhoneSession.redacted {
+                try node.changes(database: database.id, after: heard[database.id]?.through ?? 0)
+            }
+            let same = heard[database.id]?.list == news.id
+            if !same || news.gap || !news.changes.isEmpty || posts[database.id] == nil {
+                posts[database.id] = try load(database)
+            }
+            heard[database.id] = (news.id, news.head)
+        }
+        for (mutation, database) in proposals.withLock({ proposed }) {
+            let state = try? PhoneSession.redacted { try node.writeStatus(database: database, mutationId: mutation) }
+            if let state, state != .pending { proposals.withLock { proposed[mutation] = nil } }
+        }
+        return (posts, report)
     }
 
-    /// Refresh `posts`: one sync turn, then reload only the databases it named.
-    func refresh(_ posts: inout [String: [FeedPost]]) throws -> [String] {
-        let changed = try sync()
-        for database in databases where changed.contains(database.id) || posts[database.id] == nil {
-            posts[database.id] = try load(database)
-        }
-        return changed
-    }
+    /// How many of this phone's writes wait for an owner's decision.
+    var waiting: Int { proposals.withLock { proposed.count } }
 
     /// Every post this phone can read. A database still restoring is skipped.
     func loadAll() -> [FeedPost] {
@@ -177,10 +192,9 @@ final class FeedNode: @unchecked Sendable {
         try put(post.database, Self.reactionSchema, Self.targetHash(post.postId), nodeKey, fields)
     }
 
-    /// The owner's delete of one comment. False when it is already gone.
-    @discardableResult
-    func deleteComment(_ comment: FeedComment, on post: FeedPost) throws -> Bool {
-        try PhoneSession.redacted {
+    /// The owner's delete of one comment. One that is already gone is no error.
+    func deleteComment(_ comment: FeedComment, on post: FeedPost) throws {
+        let result = try PhoneSession.redacted {
             try node.deleteRecord(
                 database: post.database,
                 schema: Self.commentSchema,
@@ -188,6 +202,7 @@ final class FeedNode: @unchecked Sendable {
                 range: comment.range
             )
         }
+        if case let .pending(mutation) = result { proposals.withLock { proposed[mutation] = post.database } }
     }
 
     private func get(_ database: String, _ schema: String, _ hash: String, _ range: String?) throws -> StoredRecord? {
@@ -198,7 +213,7 @@ final class FeedNode: @unchecked Sendable {
 
     private func put(_ database: String, _ schema: String, _ hash: String, _ range: String, _ fields: [String: Any]) throws {
         let json = try PhoneSession.jsonObject(fields)
-        lastWrite = try PhoneSession.redacted {
+        let result = try PhoneSession.redacted {
             try node.putRecord(write: RecordWrite(
                 database: database,
                 schema: schema,
@@ -209,6 +224,7 @@ final class FeedNode: @unchecked Sendable {
                 inlineFile: nil
             ))
         }
+        if case let .pending(mutation) = result { proposals.withLock { proposed[mutation] = database } }
     }
 
     static func targetHash(_ postId: String) -> String {

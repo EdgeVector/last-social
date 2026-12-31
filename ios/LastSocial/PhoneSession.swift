@@ -193,7 +193,7 @@ final class PhoneSession: @unchecked Sendable {
             ))
         }
         for _ in 0..<Self.syncTurns {
-            try Self.redacted { try node.syncTick() }
+            if try Self.syncNow(node) { break }
         }
         let readBack = try Self.readFeed(node: node, database: family.id, photoKey: photo.sha256)
         guard readBack.originalSHA256 == photo.sha256 else {
@@ -713,6 +713,27 @@ extension PhoneSession {
         return try Self.onCoreStack { try self.openPairedAndRead(stored) }
     }
 
+    /// One sync that must work. True when nothing is left to send or to read.
+    @discardableResult
+    private static func syncNow(_ node: Node) throws -> Bool {
+        let report = try redacted { try node.sync(budgetMs: 1000) }
+        if let trouble = trouble(in: report) { throw PhoneError(trouble) }
+        return report.databases.allSatisfy { $0.unsent == 0 && !$0.more }
+    }
+
+    /// What to tell the person about a sync, or nil when every database synced.
+    static func trouble(in report: SyncReport) -> String? {
+        guard let held = report.databases.first(where: { $0.outcome != .ok }) else { return nil }
+        switch held.outcome {
+        case .ok: return nil
+        case .offline: return "Offline. What you write is sent when this phone is online again."
+        case .noAccess: return "This phone no longer has access to one of the databases."
+        case .paymentRequired: return "LastDB Cloud needs a plan before this can sync."
+        case .linkOutdated: return "A database moved. Ask its owner for a new link."
+        case .failed: return redact(held.reason ?? "The sync failed.")
+        }
+    }
+
     private func openPairedAndRead(_ stored: PairedSeedStore.Stored) throws -> PhoneSetup {
         let home = try Self.pairedHomeURL()
         let node = try Self.redacted {
@@ -723,7 +744,7 @@ extension PhoneSession {
         var friends: DatabaseInfo?
         var photoKey: String?
         for _ in 0..<Self.pairedSyncTurns {
-            try Self.redacted { try node.syncTick() }
+            try Self.syncNow(node)
             let listed = try Self.redacted { try node.listDatabases() }
             family = listed.first(where: { $0.name == Self.familyName })
             friends = listed.first(where: { $0.name == Self.friendsName })

@@ -1,19 +1,27 @@
 import SwiftUI
 
-/// Family and Friends posts with comments and reactions. Pull to refresh asks
-/// the relay which databases changed and reloads only those.
+/// Family and Friends posts with comments and reactions. While it is on screen it
+/// syncs every few seconds, and it reloads only the databases that changed.
 struct FeedView: View {
     @State private var feed: FeedNode?
     @State private var posts: [String: [FeedPost]] = [:]
     @State private var drafts: [String: String] = [:]
     @State private var busy = false
     @State private var errorText: String?
+    @State private var proposed = 0
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         List {
             if let errorText {
                 Section {
                     Text(errorText).accessibilityIdentifier("feed-error")
+                }
+            }
+            if proposed > 0 {
+                Section {
+                    Text("Waiting for the owner to accept \(proposed) of your changes.")
+                        .accessibilityIdentifier("feed-proposed")
                 }
             }
             ForEach(feed?.databases ?? [], id: \.id) { database in
@@ -29,11 +37,19 @@ struct FeedView: View {
             }
         }
         .navigationTitle("Feed")
-        .refreshable { await refresh() }
+        .refreshable { _ = await refresh() }
         .overlay {
             if busy && posts.isEmpty { ProgressView("Syncing") }
         }
-        .task { await open() }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            if feed == nil { await open() }
+            while feed != nil {
+                let pause = await refresh()
+                try? await Task.sleep(for: pause)
+                if Task.isCancelled { return }
+            }
+        }
         .onDisappear {
             feed?.close()
             feed = nil
@@ -99,28 +115,30 @@ struct FeedView: View {
                 return
             }
             feed = opened
-            await refresh()
         } catch {
             errorText = PhoneSession.redact(error.localizedDescription)
         }
     }
 
-    private func refresh() async {
-        guard let feed else { return }
-        let snapshot = posts
+    /// One sync and reload. Returns how long to wait before the next.
+    @discardableResult
+    private func refresh() async -> Duration {
+        guard let feed else { return .seconds(5) }
         do {
-            posts = try await Task.detached {
-                try PhoneSession.onCoreStack { () throws -> [String: [FeedPost]] in
-                    var next = snapshot
+            let next = try await Task.detached {
+                try PhoneSession.onCoreStack { () throws -> (posts: [String: [FeedPost]], report: SyncReport) in
                     // Open what contacts posted first, so a database joined now loads this turn.
                     _ = try? Sharing(node: feed.node, stateURL: Sharing.stateURL(for: feed.nodeKey)).poll()
-                    _ = try feed.refresh(&next)
-                    return next
+                    return try feed.refresh()
                 }
             }.value
-            errorText = nil
+            posts = next.posts
+            proposed = feed.waiting
+            errorText = PhoneSession.trouble(in: next.report)
+            return .milliseconds(min(next.report.nextInMs, 5000))
         } catch {
             errorText = PhoneSession.redact(error.localizedDescription)
+            return .seconds(5)
         }
     }
 
