@@ -36,7 +36,11 @@ final class FeedNode: @unchecked Sendable {
     let nodeKey: String
     private(set) var databases: [DatabaseInfo] = []
     /// Writes the owner of the database has yet to decide on: mutation id to database id.
-    private var proposed: [String: String] = [:]
+    /// Kept beside the app's settings, because a decision can take longer than one visit.
+    private var proposed: [String: String] {
+        didSet { UserDefaults.standard.set(proposed, forKey: proposedKey) }
+    }
+    private let proposedKey: String
     private let proposals = NSLock()
     /// One refresh at a time, so an older one never replaces what a newer one read.
     private let turn = NSLock()
@@ -47,6 +51,8 @@ final class FeedNode: @unchecked Sendable {
     init(node: Node) throws {
         self.node = node
         nodeKey = try PhoneSession.redacted { try node.nodeKey() }
+        proposedKey = "proposed-writes-\(nodeKey.prefix(16))"
+        proposed = UserDefaults.standard.dictionary(forKey: proposedKey) as? [String: String] ?? [:]
         try loadDatabases()
     }
 
