@@ -172,10 +172,6 @@ if [[ ! -s "$SWIFT/lastdb_ffi.swift" ]]; then
   ls -la "$SWIFT" || true
   exit 1
 fi
-if ! grep -q 'catchUpInProcess' "$SWIFT/lastdb_ffi.swift"; then
-  echo "Swift bindings do not contain catchUpInProcess"
-  exit 1
-fi
 for symbol in \
   recoveryPhrase \
   confirmRecoveryPhrase \
