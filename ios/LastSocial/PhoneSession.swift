@@ -192,8 +192,10 @@ final class PhoneSession: @unchecked Sendable {
                 inlineFile: nil
             ))
         }
+        // Everything is on this phone already. The feed sends the rest, and says what stops it.
         for _ in 0..<Self.syncTurns {
-            if try Self.syncNow(node) { break }
+            guard let report = try? node.sync(budgetMs: 1000),
+                  report.databases.contains(where: { $0.outcome == .ok && ($0.more || $0.unsent > 0) }) else { break }
         }
         let readBack = try Self.readFeed(node: node, database: family.id, photoKey: photo.sha256)
         guard readBack.originalSHA256 == photo.sha256 else {
@@ -713,17 +715,20 @@ extension PhoneSession {
         return try Self.onCoreStack { try self.openPairedAndRead(stored) }
     }
 
-    /// One sync that must work. True when nothing is left to send or to read.
-    @discardableResult
-    private static func syncNow(_ node: Node) throws -> Bool {
-        let report = try redacted { try node.sync(budgetMs: 1000) }
-        if let trouble = trouble(in: report) { throw PhoneError(trouble) }
-        return report.databases.allSatisfy { $0.unsent == 0 && !$0.more }
-    }
-
-    /// What to tell the person about a sync, or nil when every database synced.
-    static func trouble(in report: SyncReport) -> String? {
-        guard let held = report.databases.first(where: { $0.outcome != .ok }) else { return nil }
+    /// What to tell the person about a sync, or nil when every one of `databases` synced. A
+    /// database that is missing from the report does not sync at all.
+    static func trouble(in result: Result<SyncReport, Error>, for databases: [DatabaseInfo]) -> String? {
+        let apart = "This phone is not connected to LastDB Cloud. What you write stays on this phone."
+        guard relayURL() != nil else { return apart }
+        let report: SyncReport
+        switch result {
+        case let .success(done): report = done
+        case let .failure(error): return redact(error.localizedDescription)
+        }
+        guard let held = report.databases.first(where: { $0.outcome != .ok }) else {
+            let synced = Set(report.databases.map(\.id))
+            return databases.allSatisfy { synced.contains($0.id) } ? nil : apart
+        }
         switch held.outcome {
         case .ok: return nil
         case .offline: return "Offline. What you write is sent when this phone is online again."
@@ -743,8 +748,11 @@ extension PhoneSession {
         var family: DatabaseInfo?
         var friends: DatabaseInfo?
         var photoKey: String?
-        for _ in 0..<Self.pairedSyncTurns {
-            try Self.syncNow(node)
+        var trouble: String?
+        for turn in 0..<Self.pairedSyncTurns {
+            // What is on this phone is enough to open it. The first sync may meet a bad moment.
+            if turn > 0, trouble != nil { Thread.sleep(forTimeInterval: 0.5) }
+            let report = Result { try Self.redacted { try node.sync(budgetMs: 1000) } }
             let listed = try Self.redacted { try node.listDatabases() }
             family = listed.first(where: { $0.name == Self.familyName })
             friends = listed.first(where: { $0.name == Self.friendsName })
@@ -753,12 +761,13 @@ extension PhoneSession {
                 photoKey = photos.first?.hash
                 if photoKey != nil { break }
             }
+            trouble = Self.trouble(in: report, for: listed)
         }
         guard let family, let friends else {
-            throw PhoneError("the paired phone does not have Family and Friends")
+            throw PhoneError(trouble ?? "the paired phone does not have Family and Friends")
         }
         guard let photoKey else {
-            throw PhoneError("the paired phone did not sync a photo from Family")
+            throw PhoneError(trouble ?? "the paired phone did not sync a photo from Family")
         }
         let readBack = try Self.readFeed(node: node, database: family.id, photoKey: photoKey)
         let device = try Self.deviceMark(node, home: home)
