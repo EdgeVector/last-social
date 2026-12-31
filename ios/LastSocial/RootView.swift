@@ -168,7 +168,7 @@ struct RootView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let phone = PhoneSession()
-                let words = try phone.openNewPhone()
+                let words = try PhoneSession.onCoreStack { try phone.openNewPhone() }
                 DispatchQueue.main.async {
                     session = phone
                     phrase = words
@@ -190,7 +190,7 @@ struct RootView: View {
         phrase.removeAll(keepingCapacity: false)
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let created = try session.confirmAndFinish()
+                let created = try PhoneSession.onCoreStack { try session.confirmAndFinish() }
                 DispatchQueue.main.async {
                     setup = created
                     self.session = nil
@@ -276,7 +276,7 @@ private struct RestoreView: View {
             var held = entered
             defer { held.removeAll(keepingCapacity: false) }
             do {
-                let restored = try PhoneSession().restore(phrase: held)
+                let restored = try PhoneSession.onCoreStack { [held] in try PhoneSession().restore(phrase: held) }
                 DispatchQueue.main.async {
                     busy = false
                     onRestored(restored)
