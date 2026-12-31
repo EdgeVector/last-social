@@ -106,8 +106,12 @@ final class FeedNode: @unchecked Sendable {
     /// Family, Friends, then the databases contacts shared with this phone.
     private func loadDatabases() throws {
         let listed = try PhoneSession.redacted { try node.listDatabases() }
-        databases = [PhoneSession.familyName, PhoneSession.friendsName].compactMap { name in
-            listed.first(where: { $0.name == name })
+        // A database that a restore brought back can have no name here, so its id finds it.
+        let ids = (try? PhoneSession.databaseIds(from: PhoneSession.supportRoot())) ?? []
+        databases = [PhoneSession.familyName, PhoneSession.friendsName].enumerated().compactMap { place, name in
+            let found = listed.first(where: { ids.indices.contains(place) && $0.id == ids[place] })
+                ?? listed.first(where: { $0.name == name })
+            return found.map { DatabaseInfo(id: $0.id, name: name) }
         } + listed.filter { $0.name.hasSuffix(Sharing.receivedSuffix) }
     }
 

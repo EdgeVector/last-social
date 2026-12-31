@@ -372,7 +372,8 @@ final class PhoneSession: @unchecked Sendable {
         return try databaseIds(from: root)
     }
 
-    private static func databaseIds(from root: URL) throws -> [String] {
+    /// Family, then Friends.
+    static func databaseIds(from root: URL) throws -> [String] {
         let url = root.appendingPathComponent("database-ids.json")
         let data = try Data(contentsOf: url)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: String]
