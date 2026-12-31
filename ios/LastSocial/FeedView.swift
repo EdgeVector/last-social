@@ -9,6 +9,7 @@ struct FeedView: View {
     @State private var busy = false
     @State private var errorText: String?
     @State private var proposed = 0
+    @State private var declined = 0
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -22,6 +23,16 @@ struct FeedView: View {
                 Section {
                     Text("Waiting for the owner to accept \(proposed) of your changes.")
                         .accessibilityIdentifier("feed-proposed")
+                }
+            }
+            if declined > 0 {
+                Section {
+                    Text("The owner did not accept \(declined) of your changes.")
+                        .accessibilityIdentifier("feed-declined")
+                    Button("OK") {
+                        feed?.forgetDeclined()
+                        declined = 0
+                    }
                 }
             }
             ForEach(feed?.databases ?? [], id: \.id) { database in
@@ -126,16 +137,17 @@ struct FeedView: View {
         guard let feed else { return .seconds(5) }
         do {
             let next = try await Task.detached {
-                try PhoneSession.onCoreStack { () throws -> (posts: [String: [FeedPost]], report: SyncReport) in
+                try PhoneSession.onCoreStack { () throws -> FeedTurn in
                     // Open what contacts posted first, so a database joined now loads this turn.
                     _ = try? Sharing(node: feed.node, stateURL: Sharing.stateURL(for: feed.nodeKey)).poll()
                     return try feed.refresh()
                 }
             }.value
             posts = next.posts
-            proposed = feed.waiting
-            errorText = PhoneSession.trouble(in: next.report)
-            return .milliseconds(min(next.report.nextInMs, 5000))
+            proposed = next.waiting
+            declined = next.declined
+            errorText = next.trouble
+            return next.pause
         } catch {
             errorText = PhoneSession.redact(error.localizedDescription)
             return .seconds(5)

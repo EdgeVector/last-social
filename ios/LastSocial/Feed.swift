@@ -23,6 +23,19 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     var mine: String?
 }
 
+/// What one refresh of the feed found.
+struct FeedTurn: Sendable {
+    let posts: [String: [FeedPost]]
+    /// Writes of this phone that wait for an owner's decision.
+    let waiting: Int
+    /// Writes that an owner did not accept, and the person has not read about yet.
+    let declined: Int
+    /// What to tell the person about the sync, or nil when every database synced.
+    let trouble: String?
+    /// How long to wait before the next refresh.
+    let pause: Duration
+}
+
 /// Family and Friends on an open node. Comments and reactions are records in
 /// the post's own database; a member's comment arrives as a proposal that
 /// the owner's node accepts, and the owner can delete any of them. A refresh
@@ -41,6 +54,11 @@ final class FeedNode: @unchecked Sendable {
         didSet { UserDefaults.standard.set(proposed, forKey: proposedKey) }
     }
     private let proposedKey: String
+    /// How many writes an owner did not accept, until the person has read it.
+    private var declined: Int {
+        didSet { UserDefaults.standard.set(declined, forKey: declinedKey) }
+    }
+    private let declinedKey: String
     private let proposals = NSLock()
     /// One refresh at a time, so an older one never replaces what a newer one read.
     private let turn = NSLock()
@@ -53,6 +71,8 @@ final class FeedNode: @unchecked Sendable {
         nodeKey = try PhoneSession.redacted { try node.nodeKey() }
         proposedKey = "proposed-writes-\(nodeKey.prefix(16))"
         proposed = UserDefaults.standard.dictionary(forKey: proposedKey) as? [String: String] ?? [:]
+        declinedKey = "declined-writes-\(nodeKey.prefix(16))"
+        declined = UserDefaults.standard.integer(forKey: declinedKey)
         try loadDatabases()
     }
 
@@ -92,11 +112,11 @@ final class FeedNode: @unchecked Sendable {
     }
 
     /// Send what this phone wrote and read what others wrote, then reload the
-    /// databases whose records changed. Offline is part of the report.
-    func refresh() throws -> (posts: [String: [FeedPost]], report: SyncReport) {
+    /// databases whose records changed. A sync that fails never hides what is on this phone.
+    func refresh() throws -> FeedTurn {
         turn.lock()
         defer { turn.unlock() }
-        let report = try PhoneSession.redacted { try node.sync(budgetMs: 5000) }
+        let report = Result { try PhoneSession.redacted { try node.sync(budgetMs: 5000) } }
         try loadDatabases()
         for database in databases {
             let news = try PhoneSession.redacted {
@@ -108,15 +128,34 @@ final class FeedNode: @unchecked Sendable {
             }
             heard[database.id] = (news.id, news.head)
         }
-        for (mutation, database) in proposals.withLock({ proposed }) {
-            let state = try? PhoneSession.redacted { try node.writeStatus(database: database, mutationId: mutation) }
-            if let state, state != .pending { proposals.withLock { proposed[mutation] = nil } }
-        }
-        return (posts, report)
+        settleProposals()
+        let counts = proposals.withLock { (proposed.count, declined) }
+        var pause = Duration.seconds(5)
+        if case let .success(done) = report { pause = min(.milliseconds(done.nextInMs), pause) }
+        return FeedTurn(
+            posts: posts, waiting: counts.0, declined: counts.1,
+            trouble: PhoneSession.trouble(in: report, for: databases), pause: pause
+        )
     }
 
-    /// How many of this phone's writes wait for an owner's decision.
-    var waiting: Int { proposals.withLock { proposed.count } }
+    /// Ask what became of each proposal. One in a database that left this phone gets no answer.
+    private func settleProposals() {
+        for (mutation, database) in proposals.withLock({ proposed }) {
+            guard databases.contains(where: { $0.id == database }) else {
+                proposals.withLock { proposed[mutation] = nil }
+                continue
+            }
+            let state = try? PhoneSession.redacted { try node.writeStatus(database: database, mutationId: mutation) }
+            guard let state, state != .pending else { continue }
+            proposals.withLock {
+                proposed[mutation] = nil
+                if state == .notAccepted { declined += 1 }
+            }
+        }
+    }
+
+    /// The person has read that some writes were not accepted.
+    func forgetDeclined() { proposals.withLock { declined = 0 } }
 
     /// Every post this phone can read. A database still restoring is skipped.
     func loadAll() -> [FeedPost] {
