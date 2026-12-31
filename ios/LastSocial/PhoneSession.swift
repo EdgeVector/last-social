@@ -289,6 +289,8 @@ final class PhoneSession: @unchecked Sendable {
         }
         try runRestore()
         held.removeAll(keepingCapacity: false)
+        // The next launch finds the databases by these ids: a restored name can be empty.
+        try Self.writeDatabaseIds(family: ids[0], friends: ids[1])
         let node = try Self.redacted { try Node.open(dataDir: home.path, relayUrl: relay) }
         self.node = node
         let listed = try Self.redacted { try node.listDatabases() }
@@ -798,10 +800,14 @@ extension PhoneSession {
         let node = try Self.redacted { try Node.open(dataDir: home.path, relayUrl: Self.relayURL()) }
         defer { try? node.close() }
         let listed = try Self.redacted { try node.listDatabases() }
-        // The ids are written last, so they say that setup ended. A restored name can be empty.
-        if let ids = try? Self.databaseIds(from: Self.supportRoot()),
-           let family = listed.first(where: { $0.id == ids[0] }),
-           let friends = listed.first(where: { $0.id == ids[1] }) {
+        // The ids are there once setup or a restore ended. A restored name can be empty.
+        let root = try Self.supportRoot()
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent("database-ids.json").path) {
+            let ids = try Self.databaseIds(from: root)
+            guard let family = listed.first(where: { $0.id == ids[0] }),
+                  let friends = listed.first(where: { $0.id == ids[1] }) else {
+                throw PhoneError("this phone is missing Family or Friends")
+            }
             let photos = try Self.redacted { try node.listRecords(database: family.id, schema: Self.photoSchema) }
             guard let photoKey = photos.first?.hash else {
                 throw PhoneError("Family on this phone has no photo")
