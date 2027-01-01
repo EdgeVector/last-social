@@ -471,7 +471,7 @@ def restore_home(destination, relay, database, phrase_file):
         })
         result = run(
             ["lastdb", "cloud", "restore", "--recovery-phrase-stdin",
-             "--into", str(destination), "--json", "--env", "dev"],
+             "--into", str(destination), "--json"],
             timeout=180, env=env, input_text=phrase + "\n", secret=phrase, echo=False)
     finally:
         phrase = ""
