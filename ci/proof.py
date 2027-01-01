@@ -346,6 +346,9 @@ def start_daemon(home, relay):
     env.update({
         "LASTDB_HOME": str(home),
         "LASTDB_RELAY_URL": relay,
+        "LASTDB_DEV_LOCAL_RELAY": "1",
+        "LASTDB_ENV": "dev",
+        "LASTDB_TELEMETRY": "off",
         "LASTDB_ISOLATED_COPY": "1",
         "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1",
         "RUST_MIN_STACK": "16777216",
@@ -459,10 +462,17 @@ def restore_home(destination, relay, database, phrase_file):
         words = phrase.split(" ")
         require(len(words) in (12, 24) and all(word.isalpha() and word.islower() for word in words),
                 "the recovery file is not one generated line")
+        env = clean_env()
+        env.update({
+            "LASTDB_ENV": "dev",
+            "LASTDB_TELEMETRY": "off",
+            "LASTDB_RELAY_URL": relay,
+            "LASTDB_DEV_LOCAL_RELAY": "1",
+        })
         result = run(
-            ["lastdb", "cloud", "restore", "--recovery-phrase-stdin", "--relay-url", relay,
-             "--into", str(destination), "--json", "--database", database],
-            timeout=180, input_text=phrase + "\n", secret=phrase, echo=False)
+            ["lastdb", "cloud", "restore", "--recovery-phrase-stdin",
+             "--into", str(destination), "--json"],
+            timeout=180, env=env, input_text=phrase + "\n", secret=phrase, echo=False)
     finally:
         phrase = ""
     body = json.loads(result.stdout)
